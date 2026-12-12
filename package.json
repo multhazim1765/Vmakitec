@@ -3,7 +3,7 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "build": "node scratch/build_sqlite.cjs && vite build && node -e \"import('node:fs').then(fs => fs.cpSync('public', 'dist', { recursive: true }))\"",
+        "build": "node scratch/build_sqlite.cjs && vite build && node -e \"import('node:fs').then(fs => { fs.rmSync('dist', { recursive: true, force: true }); fs.cpSync('public', 'dist', { recursive: true, force: true }); })\"",
         "dev": "vite"
     },
     "devDependencies": {
