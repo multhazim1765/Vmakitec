@@ -29,14 +29,30 @@ $host = $_SERVER['HTTP_HOST'] ?? 'www.vmakitec.tech';
 $appUrl = $protocol . '://' . $host;
 
 // Choose the database.
-// With a hosted MySQL configured (DB_HOST env var in Vercel), ALWAYS use it.
-// We deliberately do not fall back to SQLite when MySQL is unreachable: on
-// Vercel the SQLite copy lives in /tmp and is wiped on every cold start, so a
-// silent fallback makes admin edits "reset". A loud error is better.
-// Without DB_HOST (e.g. preview deploys) the read-only bundled SQLite is used,
-// and admin edits there are NOT permanent.
-$dbHost = $_ENV['DB_HOST'] ?? (getenv('DB_HOST') ?: '');
+// With a hosted MySQL configured (DB_HOST env var in Vercel), prefer it.
+// If the configured MySQL host is unreachable (e.g. trial expired or DNS down),
+// fall back to the bundled SQLite database so the public site stays online
+// instead of returning a 500 error.
+$dbHost = $_SERVER['DB_HOST'] ?? $_ENV['DB_HOST'] ?? (getenv('DB_HOST') ?: '');
 $dbConnection = (!empty($dbHost) && $dbHost !== '127.0.0.1' && $dbHost !== 'localhost') ? 'mysql' : 'sqlite';
+
+if ($dbConnection === 'mysql') {
+    $dbPort = (int) ($_SERVER['DB_PORT'] ?? $_ENV['DB_PORT'] ?? (getenv('DB_PORT') ?: 3306));
+    $resolved = @gethostbyname($dbHost);
+    $reachable = ($resolved !== $dbHost && filter_var($resolved, FILTER_VALIDATE_IP));
+    if ($reachable) {
+        $fp = @fsockopen($resolved, $dbPort, $errno, $errstr, 2);
+        if ($fp) {
+            fclose($fp);
+        } else {
+            $reachable = false;
+        }
+    }
+    if (!$reachable) {
+        error_log("Vmakitec: MySQL host '{$dbHost}:{$dbPort}' unreachable, falling back to bundled SQLite.");
+        $dbConnection = 'sqlite';
+    }
+}
 
 // Hosted MySQL providers require TLS. If no CA file was configured, use the
 // bundled provider CA (Aiven signs with a private per-project CA that is not
@@ -114,8 +130,10 @@ $_ENV['SESSION_SECURE_COOKIE'] = 'true';
 $_ENV['CACHE_STORE'] = 'array';
 $_ENV['APP_MAINTENANCE_DRIVER'] = 'cache';
 $_ENV['APP_MAINTENANCE_STORE'] = 'array';
+$_SERVER['DB_CONNECTION'] = $dbConnection;
 $_ENV['DB_CONNECTION'] = $dbConnection;
 if ($dbConnection === 'sqlite') {
+    $_SERVER['DB_DATABASE'] = $sqliteDbPath;
     $_ENV['DB_DATABASE'] = $sqliteDbPath;
 }
 
