@@ -20,6 +20,8 @@
   --divider-light: #D9DDD5;
   --divider-dark: #303630;
 
+  --font-manrope: "Manrope";
+  --font-ibm-plex-mono: "IBM Plex Mono";
   --font-sans: var(--font-manrope), "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
