@@ -1,32 +1,16 @@
 {
-    "$schema": "https://www.schemastore.org/package.json",
-    "private": true,
-    "type": "module",
-    "scripts": {
-        "build": "node scratch/build_sqlite.cjs && vite build && node -e \"import('node:fs').then(fs => { fs.rmSync('dist', { recursive: true, force: true }); fs.cpSync('public', 'dist', { recursive: true, force: true }); })\"",
-        "dev": "vite"
-    },
-    "devDependencies": {
-        "@headlessui/react": "^2.0.0",
-        "@inertiajs/react": "^2.0.0",
-        "@tailwindcss/forms": "^0.5.3",
-        "@tailwindcss/vite": "^4.0.0",
-        "@vitejs/plugin-react": "^4.2.0",
-        "autoprefixer": "^10.4.12",
-        "concurrently": "^10.0.3",
-        "laravel-vite-plugin": "^3.1",
-        "postcss": "^8.4.31",
-        "react": "^18.2.0",
-        "react-dom": "^18.2.0",
-        "tailwindcss": "^3.2.1",
-        "vite": "^8.0.0"
-    },
-    "optionalDependencies": {
-        "@laravel/multiplex": "^0.4.1"
-    },
-    "overrides": {
-        "@vitejs/plugin-react": {
-            "vite": "$vite"
-        }
-    }
+  "name": "vmakitec-platform",
+  "version": "3.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix web run dev",
+    "build": "npm --prefix web run build",
+    "start": "npm --prefix web run start",
+    "typecheck": "npm --prefix web run typecheck",
+    "db:migrate": "npm --prefix web run db:migrate",
+    "db:migrate:dry": "npm --prefix web run db:migrate:dry",
+    "db:import-laravel": "npm --prefix web run db:import-laravel",
+    "db:import-laravel:dry": "npm --prefix web run db:import-laravel:dry",
+    "test:e2e": "npm --prefix web run test:e2e"
+  }
 }
