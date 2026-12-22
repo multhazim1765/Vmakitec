@@ -1,0 +1,41 @@
+.vmk-process{--vmk-bg:#171A18;--vmk-accent:#B7F34A;--vmk-text:#F8F8F3;--vmk-muted:rgba(248,248,243,.65);--vmk-line:#303630;--vmk-progress:.14286;--vmk-offset:66px;background:var(--vmk-bg);color:var(--vmk-text);position:relative;isolation:isolate;display:grid;grid-template-columns:44% 56%;font-family:var(--font-sans);text-align:left}
+.vmk-process *{box-sizing:border-box}
+.vmk-intro{position:sticky;top:var(--vmk-offset);height:calc(100svh - var(--vmk-offset));align-self:start;display:flex;flex-direction:column;justify-content:center;padding:clamp(22px,6.5vh,90px) 3vw clamp(16px,5vh,70px) 5vw;gap:clamp(16px,3.4vh,46px)}
+.vmk-heading small,.vmk-num,.vmk-legend{font:600 clamp(11px,1vw,15px)/1.4 ui-monospace,monospace;letter-spacing:.048em;color:var(--vmk-accent)}
+.vmk-heading h2{color:inherit;font-size:min(5.25vw,10svh);line-height:1.06;letter-spacing:-.073em;font-weight:500;margin:.36em 0 .4em}
+.vmk-heading h2 span{color:var(--vmk-accent)}
+.vmk-heading p,.vmk-row p{margin:0;color:var(--vmk-muted);font-size:clamp(16px,1.3vw,22px);line-height:1.55;letter-spacing:-.026em;font-weight:400}
+.vmk-heading p{max-width:43ch}
+.vmk-panel{min-height:0;display:flex;flex-direction:column;gap:clamp(6px,2.3vh,32px);justify-content:center;flex:1}
+.vmk-paper{display:block;width:calc(100% + 3vw);margin-left:-2.2vw;max-height:100%;flex:1;min-height:0;aspect-ratio:720/470;overflow:visible;pointer-events:none;background:transparent}
+.vmk-legend{display:flex;gap:18px;justify-content:space-between;align-items:center;color:var(--vmk-text);font-size:clamp(10px,.93vw,15px);font-weight:500;letter-spacing:.09em}
+.vmk-stops{display:flex;align-items:center}
+.vmk-stops button{border:0;appearance:none;width:clamp(24px,2.1vw,40px);height:44px;padding:0 2px;background:none;cursor:pointer}
+.vmk-stops button:after{content:"";display:block;width:100%;height:3px;background:#515b50}
+.vmk-stops .vmk-filled:after,.vmk-stops button:hover:after{background:var(--vmk-accent)}
+.vmk-stops button:focus-visible{outline:2px solid var(--vmk-text);outline-offset:-1px}
+.vmk-steps{position:relative;padding:0 5vw 0 2.5vw;list-style:none;margin:0;border-left:1px solid var(--vmk-line);min-height:150svh;display:flex;flex-direction:column}
+.vmk-steps:before{content:"";position:absolute;top:0;bottom:0;left:-1px;width:2px;background:var(--vmk-accent);transform-origin:top;transform:scaleY(var(--vmk-progress))}
+.vmk-row{display:grid;grid-template-columns:14% 34% 52%;align-content:center;min-height:clamp(205px,31svh,480px);padding:38px 0;border-bottom:1px solid var(--vmk-line);flex:1}
+.vmk-row:last-child{border-bottom:0}
+.vmk-num{padding-top:5px;font-weight:500}
+.vmk-row h3{color:inherit;font-size:clamp(22px,2vw,34px);line-height:1.13;letter-spacing:-.047em;font-weight:500;margin:0}
+.vmk-active h3{color:var(--vmk-accent)}
+.vmk-active p{color:var(--vmk-text)}
+@media(min-width:901px) and (max-width:1150px) and (min-height:541px){
+.vmk-row{grid-template-columns:17% 83%;gap:14px 0}.vmk-row p{grid-column:2}.vmk-heading h2{font-size:5.5vw}.vmk-legend{flex-wrap:wrap;gap:0}
+}
+@media(max-width:900px),(max-height:540px){
+.vmk-process{display:block}
+.vmk-intro{display:contents}
+.vmk-heading{padding:38px 6vw 12px}
+.vmk-heading h2{font-size:clamp(44px,9vw,68px)}
+.vmk-panel{position:sticky;top:var(--vmk-offset);z-index:2;background:var(--vmk-bg);height:clamp(190px,38svh,350px);gap:0;padding:4px 6vw 0;border-bottom:1px solid var(--vmk-line)}
+.vmk-paper{width:100%;margin:0;overflow:hidden}
+.vmk-legend{font-size:10px;gap:4px;letter-spacing:.025em}
+.vmk-stops button{width:clamp(24px,5vw,34px);height:40px}
+.vmk-row{grid-template-columns:15% 85%;gap:13px 0;min-height:clamp(210px,36svh,340px);padding:28px 0}
+.vmk-row p{grid-column:2}.vmk-steps{margin:0 6vw;padding:0 0 0 4vw}.vmk-row h3{font-size:25px}
+}
+@media(max-height:540px){.vmk-panel{height:36svh;flex-direction:row;align-items:center}.vmk-paper{height:100%}.vmk-legend{display:block}.vmk-row{min-height:205px;padding:18px 0}}
+@media(max-width:360px){.vmk-legend{font-size:9px}.vmk-heading h2{font-size:12vw}}
