@@ -1,6 +1,8 @@
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
+import type { RowDataPacket } from "mysql2/promise";
 import { auth, type SessionUser } from "./auth";
+import { getPool } from "./db";
 import { hasRole, type Role } from "./validation";
 
 export async function getServerSessionUser(): Promise<SessionUser | null> {
@@ -8,7 +10,24 @@ export async function getServerSessionUser(): Promise<SessionUser | null> {
     const session = await auth.api.getSession({
       headers: await headers(),
     });
-    return (session?.user as SessionUser) || null;
+    const user = (session?.user as SessionUser) || null;
+    if (!user) return null;
+
+    // Re-check live database isActive and role so deactivated accounts lose access immediately
+    const [rows] = await getPool().execute<RowDataPacket[]>(
+      "SELECT role, isActive, clientId, title FROM `user` WHERE id = ? LIMIT 1",
+      [user.id]
+    );
+    if (!rows.length) return null;
+    if (Number(rows[0].isActive) === 0 || rows[0].isActive === false) return null;
+
+    return {
+      ...user,
+      role: (rows[0].role as Role) || "client",
+      clientId: rows[0].clientId ?? null,
+      title: rows[0].title ?? null,
+      isActive: true,
+    };
   } catch {
     return null;
   }

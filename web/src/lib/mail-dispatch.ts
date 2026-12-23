@@ -1,3 +1,4 @@
+import { logSubmissionError } from "./submission-error";
 import crypto from "node:crypto";
 import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import { sendEmail, type EmailPayload } from "./mailer";
@@ -5,10 +6,7 @@ import { sendEmail, type EmailPayload } from "./mailer";
 export type MailMessageType = "staff_alert" | "customer_receipt";
 export type MailJobStatus = "pending" | "processing" | "simulated" | "smtp_accepted" | "failed" | "unknown";
 
-/**
- * Simple MySQL-backed rate limiter (fails open only if rate_limits table is missing
- * so a transient schema lag never drops a legitimate lead silently).
- */
+// Surface database failures before proceeding to the lead transaction.
 export async function checkRateLimit(
   pool: Pool,
   bucketKey: string,
@@ -51,8 +49,8 @@ export async function checkRateLimit(
     );
     return { allowed: true };
   } catch (err) {
-    console.warn("[rate-limit] Skipped (table unavailable?):", err instanceof Error ? err.message : err);
-    return { allowed: true };
+    logSubmissionError("rateLimit", err);
+    throw err;
   }
 }
 
@@ -147,11 +145,11 @@ export async function dispatchLeadEmails(
 ): Promise<{ staff: MailJobStatus; customer: MailJobStatus }> {
   const [staff, customer] = await Promise.all([
     claimAndDispatchJob(pool, jobs.staffJobId, emails.staff).catch((err) => {
-      console.error("[mail-dispatch] Staff alert dispatch error:", err);
+      logSubmissionError("Staff alert dispatch", err);
       return "failed" as MailJobStatus;
     }),
     claimAndDispatchJob(pool, jobs.customerJobId, emails.customer).catch((err) => {
-      console.error("[mail-dispatch] Customer receipt dispatch error:", err);
+      logSubmissionError("Customer receipt dispatch", err);
       return "failed" as MailJobStatus;
     }),
   ]);

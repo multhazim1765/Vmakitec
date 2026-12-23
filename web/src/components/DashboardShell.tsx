@@ -7,6 +7,7 @@ import {
   Activity,
   Bell,
   Briefcase,
+  CalendarClock,
   CheckSquare,
   FileText,
   FolderOpen,
@@ -16,12 +17,16 @@ import {
   Menu,
   MessageSquareQuote,
   Settings,
+  SlidersHorizontal,
+  Tags,
   UserCheck,
   Users,
   Wrench,
   X,
 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { ServicesManager } from "./admin/ServicesManager";
+import { UsersManager } from "./admin/UsersManager";
 
 interface DashboardUser {
   id: string;
@@ -31,31 +36,43 @@ interface DashboardUser {
 }
 
 const MODULES = [
-  { key: "overview", label: "Overview", icon: LayoutDashboard, roles: ["owner", "project_manager", "employee", "client"] },
-  { key: "leads", label: "Leads", icon: Inbox, roles: ["owner", "project_manager"] },
-  { key: "clients", label: "Clients", icon: Users, roles: ["owner", "project_manager"] },
-  { key: "projects", label: "Projects", icon: Briefcase, roles: ["owner", "project_manager", "employee", "client"] },
-  { key: "employees", label: "Employees", icon: UserCheck, roles: ["owner", "project_manager"] },
-  { key: "tasks", label: "Tasks", icon: CheckSquare, roles: ["owner", "project_manager", "employee"] },
-  { key: "daily-updates", label: "Daily Updates", icon: FileText, roles: ["owner", "project_manager", "employee", "client"] },
-  { key: "services", label: "Services", icon: Wrench, roles: ["owner", "project_manager"] },
-  { key: "portfolio", label: "Portfolio", icon: FolderOpen, roles: ["owner", "project_manager"] },
-  { key: "testimonials", label: "Testimonials", icon: MessageSquareQuote, roles: ["owner", "project_manager"] },
-  { key: "documents", label: "Documents", icon: FileText, roles: ["owner", "project_manager", "client"] },
-  { key: "notifications", label: "Notifications", icon: Bell, roles: ["owner", "project_manager", "employee", "client"] },
-  { key: "activity", label: "Activity Logs", icon: Activity, roles: ["owner", "project_manager"] },
-  { key: "settings", label: "Settings", icon: Settings, roles: ["owner"] },
+  { group: "Workspace", key: "overview", label: "Overview", icon: LayoutDashboard, roles: ["owner", "project_manager", "employee", "client"] },
+  { group: "Workspace", key: "notifications", label: "Notifications", icon: Bell, roles: ["owner", "project_manager", "employee", "client"] },
+  { group: "Business", key: "leads", label: "Leads", icon: Inbox, roles: ["owner", "project_manager"] },
+  { group: "Business", key: "bookings", label: "Bookings", icon: CalendarClock, roles: ["owner", "project_manager"] },
+  { group: "Business", key: "clients", label: "Clients", icon: Users, roles: ["owner", "project_manager"] },
+  { group: "Business", key: "projects", label: "Projects", icon: Briefcase, roles: ["owner", "project_manager", "employee", "client"] },
+  { group: "Business", key: "tasks", label: "Tasks", icon: CheckSquare, roles: ["owner", "project_manager", "employee"] },
+  { group: "Website", key: "services", label: "Services", icon: Wrench, roles: ["owner", "project_manager"] },
+  { group: "Website", key: "pricing", label: "Pricing & Packages", icon: Tags, roles: ["owner", "project_manager"] },
+  { group: "Website", key: "customizations", label: "Customizations", icon: SlidersHorizontal, roles: ["owner", "project_manager"] },
+  { group: "Website", key: "portfolio", label: "Portfolio", icon: FolderOpen, roles: ["owner", "project_manager"] },
+  { group: "Website", key: "testimonials", label: "Testimonials", icon: MessageSquareQuote, roles: ["owner", "project_manager"] },
+  { group: "Administration", key: "users", label: "Users & Permissions", icon: UserCheck, roles: ["owner"] },
+  { group: "Administration", key: "documents", label: "Documents", icon: FileText, roles: ["owner", "project_manager", "client"] },
+  { group: "Administration", key: "activity", label: "Activity Logs", icon: Activity, roles: ["owner", "project_manager"] },
+  { group: "Administration", key: "settings", label: "Settings", icon: Settings, roles: ["owner"] },
 ];
 
-export function DashboardShell({ user }: { user: DashboardUser }) {
+export function DashboardShell({
+  user,
+  initialModule,
+  initialRef,
+}: {
+  user: DashboardUser;
+  initialModule?: string;
+  initialRef?: string;
+}) {
   const router = useRouter();
-  const [active, setActive] = useState("overview");
+  const [active, setActive] = useState(initialModule || "overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [metrics, setMetrics] = useState<Record<string, number> | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [leads, setLeads] = useState<Array<Record<string, unknown>>>([]);
-  const [leadTypeFilter, setLeadTypeFilter] = useState<"all" | "enquiry" | "booking">("all");
-  const [leadRefSearch, setLeadRefSearch] = useState("");
+  const [leadTypeFilter, setLeadTypeFilter] = useState<"all" | "enquiry" | "booking">(
+    initialModule === "bookings" ? "booking" : "all"
+  );
+  const [leadRefSearch, setLeadRefSearch] = useState(initialRef || "");
   const [leadActionError, setLeadActionError] = useState<string | null>(null);
   const [retryingJobId, setRetryingJobId] = useState<number | null>(null);
   const [testimonials, setTestimonials] = useState<Array<Record<string, unknown>>>([]);
@@ -84,8 +101,8 @@ export function DashboardShell({ user }: { user: DashboardUser }) {
   }, []);
 
   useEffect(() => {
-    if (active === "leads") {
-      fetchLeads(leadTypeFilter, leadRefSearch);
+    if (active === "leads" || active === "bookings") {
+      fetchLeads(active === "bookings" ? "booking" : leadTypeFilter, leadRefSearch);
     }
     if (active === "testimonials") {
       fetch("/api/dashboard/testimonials")
@@ -273,7 +290,7 @@ export function DashboardShell({ user }: { user: DashboardUser }) {
             </div>
           )}
 
-          {active === "leads" && (
+          {(active === "leads" || active === "bookings") && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 border border-divider bg-white p-4">
                 <div className="flex items-center gap-2">
@@ -513,7 +530,20 @@ export function DashboardShell({ user }: { user: DashboardUser }) {
             </div>
           )}
 
-          {active !== "overview" && active !== "leads" && active !== "testimonials" && (
+          {(active === "services" || active === "pricing" || active === "customizations") && (
+            <ServicesManager initialTab={active} />
+          )}
+
+          {active === "users" && <UsersManager />}
+
+          {active !== "overview" &&
+            active !== "leads" &&
+            active !== "bookings" &&
+            active !== "services" &&
+            active !== "pricing" &&
+            active !== "customizations" &&
+            active !== "users" &&
+            active !== "testimonials" && (
             <div className="border border-divider bg-white p-8 text-sm text-secondary">
               <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-ink">
                 {visibleModules.find((m) => m.key === active)?.label}

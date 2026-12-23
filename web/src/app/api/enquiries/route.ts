@@ -1,3 +1,5 @@
+import { VERIFIED_SERVICES } from "@/lib/site-data";
+import { logSubmissionError, unavailable } from "@/lib/submission-error";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { contactEnquirySchema } from "@/lib/validation";
@@ -12,6 +14,14 @@ import {
 } from "@/lib/mail-dispatch";
 
 export async function POST(request: Request) {
+  try {
+    return await submit(request);
+  } catch (err) {
+    return unavailable("enquiries.prepare", err);
+  }
+}
+
+async function submit(request: Request) {
   let body: unknown;
   try {
     body = await request.json();
@@ -34,6 +44,13 @@ export async function POST(request: Request) {
   if (data.website) {
     // Silent discard for bots triggering the honeypot
     return NextResponse.json({ ok: true, message: "Thanks, we’ve received your enquiry." });
+  }
+
+  if (data.service !== "Other" && !VERIFIED_SERVICES.some(s => s.title === data.service)) {
+    return NextResponse.json(
+      { error: "Please select a listed service.", fieldErrors: { service: ["Please select a listed service."] } },
+      { status: 422 }
+    );
   }
 
   if (!isDatabaseConfigured()) {
@@ -79,7 +96,12 @@ export async function POST(request: Request) {
     description: data.description,
   });
 
-  const conn = await pool.getConnection();
+  let conn;
+  try {
+    conn = await pool.getConnection();
+  } catch (err) {
+    return unavailable("enquiries.connect", err);
+  }
   let leadId = 0;
   let mailJobs = { staffJobId: 0, customerJobId: 0 };
 
@@ -150,7 +172,7 @@ export async function POST(request: Request) {
     await conn.commit();
   } catch (err) {
     await conn.rollback().catch(() => {});
-    console.error("[enquiries] Database error:", err instanceof Error ? err.message : "UNKNOWN_DB_ERROR");
+    logSubmissionError("enquiries.transaction", err);
     return NextResponse.json(
       { error: "We couldn't submit your request right now. Please try again shortly or contact us directly." },
       { status: 500 }
@@ -160,7 +182,10 @@ export async function POST(request: Request) {
   }
 
   // Post-commit bounded mail dispatch (never rolls back saved enquiry on SMTP error)
-  const mailStatus = await dispatchLeadEmails(pool, mailJobs, emails);
+  const mailStatus = await dispatchLeadEmails(pool, mailJobs, emails).catch((err) => {
+    logSubmissionError("enquiries.mailAfterCommit", err);
+    return { staff: "unknown", customer: "unknown" } as const;
+  });
 
   return NextResponse.json(
     {

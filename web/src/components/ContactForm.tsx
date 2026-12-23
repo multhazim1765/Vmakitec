@@ -30,7 +30,7 @@ export function ContactForm({ initialServiceSlug, dark = false }: ContactFormPro
   const [success, setSuccess] = useState<{
     message: string;
     reference?: string;
-    mailSimulated?: boolean;
+    mailUnconfirmed?: boolean;
   } | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
 
@@ -64,10 +64,16 @@ export function ContactForm({ initialServiceSlug, dark = false }: ContactFormPro
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!data || typeof data !== "object" || Array.isArray(data) || (res.ok && data.ok !== true)) {
+        setError(`We couldn't confirm your enquiry (HTTP ${res.status}). Please contact us before resubmitting.`);
+        return;
+      }
       if (!res.ok) {
         if (data.fieldErrors) setFieldErrors(data.fieldErrors);
-        setError(data.error || "Please check the form fields and try again.");
+        setError(res.status < 500 && typeof data.error === "string"
+          ? data.error
+          : "We couldn't confirm your enquiry. Please contact us directly or try again later.");
         return;
       }
 
@@ -80,7 +86,7 @@ export function ContactForm({ initialServiceSlug, dark = false }: ContactFormPro
             ? `Thanks, we’ve received your enquiry. Your reference is ${refCode}.`
             : "Thanks, we’ve received your enquiry."),
         reference: refCode,
-        mailSimulated: customerStatus === "simulated" || customerStatus === "failed",
+        mailUnconfirmed: customerStatus !== "smtp_accepted",
       });
       setCopiedRef(false);
       setName("");
@@ -90,7 +96,7 @@ export function ContactForm({ initialServiceSlug, dark = false }: ContactFormPro
       setBudget("");
       setDescription("");
     } catch {
-      setError("Network error while submitting your enquiry. Please try again.");
+      setError("We lost the connection before confirming your enquiry. Please contact us before resubmitting.");
     } finally {
       setSubmitting(false);
     }
@@ -153,8 +159,8 @@ export function ContactForm({ initialServiceSlug, dark = false }: ContactFormPro
           </div>
           <p className="mt-2">{success.message}</p>
           <p className={`mt-2 text-xs ${dark ? "text-inverse/65" : "text-secondary"}`}>
-            {success.mailSimulated
-              ? "Your enquiry is saved. Email confirmation is currently in preview/simulation mode — our team will follow up directly."
+            {success.mailUnconfirmed
+              ? "Please keep your reference. We couldn’t confirm that a receipt was sent."
               : "Our team will review your enquiry and respond manually."}
           </p>
         </div>
