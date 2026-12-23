@@ -100,6 +100,20 @@
 .vp .vp-out{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:7px;margin-top:15px}
 .vp .vp-out button{font-size:15px;font-weight:600;border-radius:8px;padding:5px;border:1px solid #aab3a3;min-height:50px}
 .vp .vp-out button:first-child{background:var(--vp-accent);border-color:var(--vp-accent)}
+.vp .vp-bookbox{margin:18px 0 14px;padding:18px;border:1px solid #c9d1c2;border-radius:12px;background:#eff3e9}
+.vp .vp-bookbox h4{margin:0;font-size:18px;font-weight:650;letter-spacing:-.025em;color:#111411}
+.vp .vp-bookbtn{margin-top:10px;width:100%;min-height:50px;border-radius:8px;background:#0b0d0c;color:#f8f8f3;font-size:15px;font-weight:600;gap:8px;border:1px solid #0b0d0c}
+.vp .vp-bookbtn:hover:not(:disabled){background:#b7f34a;color:#0b0d0c;border-color:#b7f34a}
+.vp .vp-bookbtn:disabled{opacity:.6;cursor:not-allowed}
+.vp .vp-hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.vp .vp-bookconfirm{margin-top:12px;padding:14px;border-radius:8px;background:#ffffff;border:1px solid #28543a;color:#111411;font-size:14px;line-height:1.5}
+.vp .vp-bookconfirm strong{display:block;font-size:14px;color:#28543a;text-transform:uppercase;letter-spacing:.06em;font-family:ui-monospace,Consolas,monospace}
+.vp .vp-bookconfirm p{margin:6px 0 0}
+.vp .vp-bookconfirm small{display:block;margin-top:8px;font-size:12px;color:#555d55}
+.vp .vp-refrow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid #d9ddd5}
+.vp .vp-refrow code{font-family:ui-monospace,Consolas,monospace;font-weight:700;background:#eff3e9;padding:2px 6px;border-radius:4px}
+.vp .vp-refrow button{min-height:32px;padding:4px 10px;border-radius:6px;border:1px solid #28543a;font-size:12px;font-weight:600;color:#28543a}
+.vp .vp-refrow button:hover{background:#28543a;color:#fff}
 @keyframes vp-in{from{opacity:0;transform:translateY(12px)}}
 @keyframes vp-slide{from{opacity:0;transform:translateX(28px)}}
 @media(max-width:990px){.vp .vp-grid{grid-template-columns:1fr}.vp .vp-wrap{max-width:730px}.vp .vp-card{padding:28px}.vp .vp-card ul{grid-template-columns:1fr 1fr;gap:14px}.vp .vp-price{font-size:48px}.vp .vp-title h2{font-size:clamp(35px,5.65vw,52px)}.vp .vp-custom button{gap:8px}}

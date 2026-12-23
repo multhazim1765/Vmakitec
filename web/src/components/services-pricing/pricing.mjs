@@ -69,8 +69,24 @@ export function template(){
  <label class="vp-field"><span data-req>Project requirements</span><textarea data-notes rows="3" placeholder="Describe your goals, changes or integrations." maxlength="550"></textarea></label>
  <p class="vp-dnote" data-dnote></p>
  <div class="vp-total" aria-live="polite"><div data-breakdown></div><strong data-sum></strong></div>
- <p class="vp-dnote">Indicative estimate only. Applicable taxes, subscriptions and third-party costs are separate. A custom request can change the final price.</p>
- <details><summary>Review enquiry text</summary><pre data-brief></pre></details>
+ <p class="vp-dnote">Estimate only. No payment is taken. We’ll confirm availability and final price separately before work starts.</p>
+ <section class="vp-bookbox" aria-label="Direct booking request">
+  <h4 data-bookheading>Request booking</h4>
+  <p class="vp-dnote">Submit directly to our studio queue and receive a reference number.</p>
+  <div class="vp-pair">
+   <label class="vp-field">Full name *<input data-bname placeholder="Your full name" maxlength="120" autocomplete="name"></label>
+   <label class="vp-field">Email address *<input data-bemail type="email" placeholder="you@company.com" maxlength="191" autocomplete="email"></label>
+  </div>
+  <div class="vp-pair">
+   <label class="vp-field">Phone number *<input data-bphone type="tel" placeholder="+91 XXXXXXXXXX" maxlength="30" autocomplete="tel"></label>
+   <label class="vp-field">Company (optional)<input data-bcompany placeholder="Optional" maxlength="150" autocomplete="organization"></label>
+  </div>
+  <label class="vp-field">Preferred call date &amp; time — Asia/Kolkata (optional)<input data-bcall type="datetime-local"></label>
+  <div class="vp-hp" aria-hidden="true"><label>Website<input data-bhp tabIndex="-1" autocomplete="off"></label></div>
+  <button type="button" class="vp-bookbtn" data-submit-booking>Request booking ${arrow}</button>
+  <div class="vp-bookconfirm" data-bookconfirm hidden role="status"></div>
+ </section>
+ <details><summary>Review enquiry text (for WhatsApp / email)</summary><pre data-brief></pre></details>
  <p role="status" data-status></p>
  <div class="vp-out"><button type="button" data-send="whatsapp">WhatsApp ↗</button><button type="button" data-send="email">Email ↗</button><button type="button" data-send="copy">Copy brief</button></div>
  <p class="vp-dnote">Review your draft before sending it. No payment is taken here.</p>
@@ -132,11 +148,14 @@ export function mount(root,{contacts=contact}={}){
   $('tier').innerHTML=d.plans.map((v,i)=>'<option value="'+i+'">'+escape(tiers[i])+' · '+money(v[0])+' '+period(d)+'</option>').join('')+'<option value="-1">Custom · quote on request</option>'
   $('tier').value=String(tier)
   $('dtitle').textContent=tier===-1?'Build a custom brief':'Customize '+tiers[tier]
+  if($('bookheading'))$('bookheading').textContent=tier===-1?'Request custom quote':'Request booking'
+  const submitBtn=root.querySelector('[data-submit-booking]')
+  if(submitBtn&&!submitBtn.disabled)submitBtn.innerHTML=(tier===-1?'Request custom quote ':'Request booking ')+arrow
   $('req').textContent=tier<0?'What do you need? (required)':'Anything else? (optional)'
   $('notes').required=tier<0
   $('notes').setCustomValidity('')
   $('dnote').textContent=d.note
-  $('options').innerHTML=tier===-1?`<fieldset><legend>Other services to include</legend><div class="vp-pills">${catalog.filter(c=>c!==d).map(c=>`<label><input type="checkbox" data-also value="${escape(c.label)}">${escape(c.label)}</label>`).join('')}</div></fieldset>`:
+  $('options').innerHTML=tier===-1?`<fieldset><legend>Other services to include</legend><div class="vp-pills">${catalog.filter(c=>c!==d).map(c=>`<label><input type="checkbox" data-also value="${escape(c.id)}">${escape(c.label)}</label>`).join('')}</div></fieldset>`:
   `<p class="vp-included">Included · ${escape(d.plans[tier][1])}</p><fieldset><legend>Optional extras ${d.monthly?'· monthly':''}</legend>
   <div class="vp-qty"><label>${escape(d.unit[0])}<small>${money(d.unit[1])} each · max ${d.unit[2]}</small><input aria-label="${escape(d.unit[0])} quantity" data-qty type="number" inputmode="numeric" step="1" min="0" max="${d.unit[2]}" required value="0"></label></div>
   ${d.extras.map(([name,rate],i)=>`<label class="vp-check"><input type="checkbox" data-extra value="${i}"><span>${escape(name)}</span><b>+ ${money(rate)}</b></label>`).join('')}</fieldset>`
@@ -148,7 +167,8 @@ export function mount(root,{contacts=contact}={}){
   const d=draftService,q=$('qty')
   const qty=q?Number(q.value):0
   const selected=[...pop.querySelectorAll('[data-extra]:checked')].map(b=>Number(b.value))
-  const also=[...pop.querySelectorAll('[data-also]:checked')].map(b=>b.value)
+  const alsoIds=[...pop.querySelectorAll('[data-also]:checked')].map(b=>b.value)
+  const alsoLabels=alsoIds.map(id=>catalog.find(c=>c.id===id)?.label).filter(Boolean)
   if(q&&!q.checkValidity()){
    $('breakdown').textContent='Choose a whole number from 0 to '+d.unit[2]+'.'
    $('sum').textContent='Check quantity'
@@ -160,7 +180,7 @@ export function mount(root,{contacts=contact}={}){
   $('breakdown').textContent=bill?'Base '+money(bill.base)+' + extras '+money(bill.units+bill.extraTotal):'Custom scope · no fixed price'
   $('sum').textContent=bill?'From '+money(bill.total)+' '+period(d):'Quote after review'
   $('quick').textContent=bill?'From '+money(bill.total)+' · '+period(d):'Custom quote request'
-  const notes=[also.length?'Also include '+also.join(', '):'',$('notes').value].filter(Boolean).join('\n')
+  const notes=[alsoLabels.length?'Also include '+alsoLabels.join(', '):'',$('notes').value].filter(Boolean).join('\n')
   const msg=brief(d,tier,qty,selected,notes,$('budget').value,$('time').value)
   $('brief').textContent=msg
   return msg
@@ -170,11 +190,89 @@ export function mount(root,{contacts=contact}={}){
   tier=Number(btn.dataset.plan)
   opener=btn
   for(const k of ['budget','time','notes'])$(k).value=''
+  const confirmEl=$('bookconfirm')
+  if(confirmEl){confirmEl.hidden=true;confirmEl.innerHTML=''}
   pop.querySelector('details').open=false
   fields()
   pop.showModal()
   pop.scrollTop=0
   $('close').focus({preventScroll:true})
+ }
+ async function submitBooking(){
+  const btn=root.querySelector('[data-submit-booking]')
+  const confirmEl=$('bookconfirm')
+  if(!btn||btn.disabled)return
+  const statusEl=$('status')
+  statusEl.textContent=''
+  confirmEl.hidden=true
+  confirmEl.innerHTML=''
+
+  const q=$('qty')
+  if(q&&!q.checkValidity()){q.reportValidity();return}
+  const name=$('bname')?.value.trim()||''
+  const email=$('bemail')?.value.trim()||''
+  const phone=$('bphone')?.value.trim()||''
+  const companyName=$('bcompany')?.value.trim()||''
+  const preferredConsultationAt=$('bcall')?.value||''
+  const description=$('notes')?.value.trim()||''
+  const website=$('bhp')?.value||''
+
+  if(name.length<2){statusEl.textContent='Please enter your full name.';$('bname')?.focus();return}
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){statusEl.textContent='Please enter a valid email address.';$('bemail')?.focus();return}
+  if(phone.length<7){statusEl.textContent='Please enter a valid phone number.';$('bphone')?.focus();return}
+  if(description.length<10){statusEl.textContent='Please share a brief description of your project (at least 10 characters).';$('notes')?.focus();return}
+
+  const qty=q?Number(q.value):0
+  const extraIndices=[...pop.querySelectorAll('[data-extra]:checked')].map(b=>Number(b.value))
+  const alsoIncludeIds=[...pop.querySelectorAll('[data-also]:checked')].map(b=>b.value)
+  const bill=calculate(draftService,tier,qty,extraIndices)
+
+  btn.disabled=true
+  const originalHtml=btn.innerHTML
+  btn.textContent='Submitting...'
+
+  try{
+   const res=await fetch('/api/bookings',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({
+     serviceId:draftService.id,
+     tierIndex:tier,
+     quantity:qty,
+     extraIndices,
+     alsoIncludeIds,
+     expectedTotal:bill?bill.total:null,
+     name,
+     email,
+     phone,
+     companyName,
+     budget:$('budget')?.value.trim()||'',
+     deadline:$('time')?.value.trim()||'',
+     preferredConsultationAt,
+     description,
+     website,
+    }),
+   })
+   const data=await res.json()
+   if(!res.ok){
+    statusEl.textContent=data.error||"We couldn't submit your request right now. Please try again shortly or use WhatsApp or Email below."
+    return
+   }
+   const ref=data.reference||''
+   const simulated=data.mailStatus?.customer==='simulated'||data.mailStatus?.customer==='failed'
+   confirmEl.hidden=false
+   confirmEl.innerHTML=`<strong>Booking request received</strong>
+    <p>${escape(data.message||'Pending review. Estimate only — no payment is taken.')}</p>
+    ${ref?`<div class="vp-refrow"><span>Reference: <code>${escape(ref)}</code></span><button type="button" data-copy-ref="${escape(ref)}">Copy reference</button></div>`:''}
+    ${simulated?'<small>Saved in queue. Email acknowledgement is in preview/simulation mode.</small>':''}`
+   for(const k of ['notes','bcall','budget','time'])if($(k))$(k).value=''
+   confirmEl.scrollIntoView({behavior:'smooth',block:'nearest'})
+  }catch{
+   statusEl.textContent='Network error while submitting your booking request. Please try again.'
+  }finally{
+   btn.disabled=false
+   btn.innerHTML=originalHtml
+  }
  }
  async function send(method){
   const body=update()
@@ -202,6 +300,8 @@ export function mount(root,{contacts=contact}={}){
   else if('jump' in b.dataset)show(b.dataset.jump,true)
   else if('plan' in b.dataset)open(b)
   else if('close' in b.dataset)pop.close()
+  else if('submitBooking' in b.dataset)submitBooking()
+  else if(b.dataset.copyRef){navigator.clipboard?.writeText(b.dataset.copyRef).then(()=>{b.textContent='Copied'}).catch(()=>{})}
   else if(b.dataset.send)send(b.dataset.send)
  })
  listen($('menu'),'change',e=>show(e.target.value))

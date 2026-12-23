@@ -54,9 +54,24 @@ export function DashboardShell({ user }: { user: DashboardUser }) {
   const [metrics, setMetrics] = useState<Record<string, number> | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [leads, setLeads] = useState<Array<Record<string, unknown>>>([]);
+  const [leadTypeFilter, setLeadTypeFilter] = useState<"all" | "enquiry" | "booking">("all");
+  const [leadRefSearch, setLeadRefSearch] = useState("");
+  const [leadActionError, setLeadActionError] = useState<string | null>(null);
+  const [retryingJobId, setRetryingJobId] = useState<number | null>(null);
   const [testimonials, setTestimonials] = useState<Array<Record<string, unknown>>>([]);
 
   const visibleModules = MODULES.filter((m) => m.roles.includes(user.role));
+
+  const fetchLeads = (type: string, ref: string) => {
+    const params = new URLSearchParams();
+    if (type !== "all") params.set("type", type);
+    if (ref.trim()) params.set("ref", ref.trim());
+    const qs = params.toString();
+    fetch(`/api/dashboard/leads${qs ? `?${qs}` : ""}`)
+      .then((r) => r.json())
+      .then((d) => setLeads(d.leads || []))
+      .catch(() => setLeads([]));
+  };
 
   useEffect(() => {
     fetch("/api/dashboard/overview")
@@ -70,10 +85,7 @@ export function DashboardShell({ user }: { user: DashboardUser }) {
 
   useEffect(() => {
     if (active === "leads") {
-      fetch("/api/dashboard/leads")
-        .then((r) => r.json())
-        .then((d) => setLeads(d.leads || []))
-        .catch(() => setLeads([]));
+      fetchLeads(leadTypeFilter, leadRefSearch);
     }
     if (active === "testimonials") {
       fetch("/api/dashboard/testimonials")
@@ -81,7 +93,48 @@ export function DashboardShell({ user }: { user: DashboardUser }) {
         .then((d) => setTestimonials(d.testimonials || []))
         .catch(() => setTestimonials([]));
     }
-  }, [active]);
+  }, [active, leadTypeFilter, leadRefSearch]);
+
+  const handleLeadUpdate = async (id: number, patch: { status?: string; bookingStatus?: string }) => {
+    setLeadActionError(null);
+    try {
+      const res = await fetch("/api/dashboard/leads", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, ...patch }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setLeadActionError(data.error || "Unable to update record.");
+        return;
+      }
+      fetchLeads(leadTypeFilter, leadRefSearch);
+    } catch {
+      setLeadActionError("Network error while updating record.");
+    }
+  };
+
+  const handleRetryMailJob = async (jobId: number) => {
+    setLeadActionError(null);
+    setRetryingJobId(jobId);
+    try {
+      const res = await fetch("/api/dashboard/mail-jobs/retry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jobId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setLeadActionError(data.error || "Unable to retry mail job.");
+        return;
+      }
+      fetchLeads(leadTypeFilter, leadRefSearch);
+    } catch {
+      setLeadActionError("Network error while retrying mail job.");
+    } finally {
+      setRetryingJobId(null);
+    }
+  };
 
   const handleSignOut = async () => {
     await authClient.signOut();
@@ -221,40 +274,219 @@ export function DashboardShell({ user }: { user: DashboardUser }) {
           )}
 
           {active === "leads" && (
-            <div className="border border-divider bg-white">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-divider bg-[#F8F7F2] font-mono text-[11px] uppercase tracking-[0.06em] text-secondary">
-                    <tr>
-                      <th className="px-4 py-3 font-medium">Name</th>
-                      <th className="px-4 py-3 font-medium">Service</th>
-                      <th className="px-4 py-3 font-medium">Email</th>
-                      <th className="px-4 py-3 font-medium">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-divider">
-                    {leads.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="px-4 py-8 text-center text-secondary">
-                          No leads recorded yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      leads.map((lead) => (
-                        <tr key={String(lead.id)}>
-                          <td className="px-4 py-3 font-medium text-ink">{String(lead.name)}</td>
-                          <td className="px-4 py-3 text-secondary">{String(lead.service)}</td>
-                          <td className="px-4 py-3 text-secondary">{String(lead.email)}</td>
-                          <td className="px-4 py-3">
-                            <span className="border border-divider px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-ink">
-                              {String(lead.status)}
-                            </span>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border border-divider bg-white p-4">
+                <div className="flex items-center gap-2">
+                  {(["all", "enquiry", "booking"] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setLeadTypeFilter(t)}
+                      className={`rounded-[4px] border px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.06em] transition-colors ${
+                        leadTypeFilter === t
+                          ? "border-carbon bg-carbon text-lime"
+                          : "border-divider bg-paper text-secondary hover:text-ink"
+                      }`}
+                    >
+                      {t === "all" ? "All" : t === "enquiry" ? "Enquiries" : "Bookings"}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="search"
+                  value={leadRefSearch}
+                  onChange={(e) => setLeadRefSearch(e.target.value)}
+                  placeholder="Search reference (e.g. VMK-BKG-...)"
+                  className="w-full rounded-[4px] border border-divider bg-paper px-3 py-1.5 font-mono text-xs text-ink placeholder:text-secondary/60 focus:border-forest focus:outline-none sm:w-64"
+                />
+              </div>
+
+              {leadActionError && (
+                <div role="alert" className="border border-forest bg-paper-secondary p-3 text-xs text-forest">
+                  {leadActionError}
+                </div>
+              )}
+
+              <div className="space-y-3">
+                {leads.length === 0 ? (
+                  <div className="border border-divider bg-white px-4 py-10 text-center text-sm text-secondary">
+                    No matching enquiries or bookings recorded yet.
+                  </div>
+                ) : (
+                  leads.map((lead) => {
+                    const id = Number(lead.id);
+                    const ref = String(lead.public_ref || `LEAD-${id}`);
+                    const isBooking = lead.request_type === "booking";
+                    const mailJobs = Array.isArray(lead.mailJobs)
+                      ? (lead.mailJobs as Array<Record<string, unknown>>)
+                      : [];
+                    const selection = (lead.selection || null) as Record<string, unknown> | null;
+                    const email = String(lead.email || "");
+                    const service = String(lead.service || "");
+                    const subject = encodeURIComponent(`Re: ${service} [${ref}]`);
+                    const gmailHref = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(email)}&su=${subject}`;
+
+                    return (
+                      <article key={String(id)} className="border border-divider bg-white p-5">
+                        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-divider pb-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded bg-paper-secondary px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-forest">
+                                {ref}
+                              </span>
+                              <span
+                                className={`rounded px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] ${
+                                  isBooking
+                                    ? "bg-carbon text-lime"
+                                    : "border border-divider text-secondary"
+                                }`}
+                              >
+                                {isBooking ? "Booking Request" : "Enquiry"}
+                              </span>
+                            </div>
+                            <h2 className="mt-2 text-base font-semibold text-ink">
+                              {String(lead.name)} — {service}
+                            </h2>
+                            <p className="mt-0.5 text-xs text-secondary">
+                              {email} · {String(lead.phone)}
+                              {lead.company_name ? ` · ${String(lead.company_name)}` : ""}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <a
+                              href={gmailHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rounded-[4px] border border-carbon bg-lime px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-carbon hover:bg-carbon hover:text-lime"
+                            >
+                              Reply in Gmail ↗
+                            </a>
+                            <a
+                              href={`mailto:${encodeURIComponent(email)}?subject=${subject}`}
+                              className="rounded-[4px] border border-divider px-2.5 py-1.5 font-mono text-[11px] uppercase tracking-[0.05em] text-ink hover:border-ink"
+                            >
+                              Mailto
+                            </a>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
+                          <div className="lg:col-span-2">
+                            <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-secondary">
+                              Brief / Notes
+                            </p>
+                            <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-ink">
+                              {String(lead.description || "")}
+                            </p>
+
+                            {isBooking && selection && (
+                              <div className="mt-3 rounded border border-divider bg-paper p-3 text-xs">
+                                <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-forest">
+                                  Package Breakdown
+                                </p>
+                                <p className="mt-1 font-medium text-ink">
+                                  {String(selection.serviceTitle || service)} · {String(selection.tierLabel || "")}
+                                  {selection.isCustom
+                                    ? " — Quote after review"
+                                    : selection.estimatedTotal
+                                      ? ` — From ₹${Number(selection.estimatedTotal).toLocaleString("en-IN")} ${String(selection.billingPeriod || "")}`
+                                      : ""}
+                                </p>
+                                {lead.preferred_consultation_at ? (
+                                  <p className="mt-1 text-secondary">
+                                    Preferred call (IST): {String(lead.preferred_consultation_at)}
+                                  </p>
+                                ) : null}
+                                {lead.deadline_note ? (
+                                  <p className="mt-0.5 text-secondary">
+                                    Timing: {String(lead.deadline_note)}
+                                  </p>
+                                ) : null}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="space-y-3">
+                            <div>
+                              <label className="block font-mono text-[10px] uppercase tracking-[0.08em] text-secondary">
+                                Lead Status
+                              </label>
+                              <select
+                                value={String(lead.status || "new")}
+                                onChange={(e) => handleLeadUpdate(id, { status: e.target.value })}
+                                className="mt-1 w-full rounded-[4px] border border-divider bg-paper px-2.5 py-1.5 text-xs text-ink"
+                              >
+                                <option value="new">New</option>
+                                <option value="contacted">Contacted</option>
+                                <option value="qualified">Qualified</option>
+                                <option value="proposal">Proposal</option>
+                                <option value="won">Won</option>
+                                <option value="lost">Lost</option>
+                              </select>
+                            </div>
+
+                            {isBooking && (
+                              <div>
+                                <label className="block font-mono text-[10px] uppercase tracking-[0.08em] text-secondary">
+                                  Booking Status
+                                </label>
+                                <select
+                                  value={String(lead.booking_status || "pending_review")}
+                                  onChange={(e) => handleLeadUpdate(id, { bookingStatus: e.target.value })}
+                                  className="mt-1 w-full rounded-[4px] border border-divider bg-paper px-2.5 py-1.5 text-xs text-ink"
+                                >
+                                  <option value="pending_review">Pending review</option>
+                                  <option value="contacted">Contacted</option>
+                                  <option value="confirmed">Confirmed</option>
+                                  <option value="declined">Declined</option>
+                                </select>
+                              </div>
+                            )}
+
+                            <div>
+                              <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-secondary">
+                                Mail Delivery Status
+                              </p>
+                              {mailJobs.length === 0 ? (
+                                <p className="mt-1 text-xs text-secondary">No mail jobs recorded</p>
+                              ) : (
+                                <ul className="mt-1 space-y-1.5">
+                                  {mailJobs.map((job) => {
+                                    const jid = Number(job.id);
+                                    const st = String(job.status || "pending");
+                                    const label =
+                                      job.message_type === "staff_alert" ? "Team alert" : "Customer receipt";
+                                    return (
+                                      <li
+                                        key={String(jid)}
+                                        className="flex items-center justify-between gap-2 rounded border border-divider bg-paper px-2.5 py-1.5 text-[11px]"
+                                      >
+                                        <span className="text-ink">
+                                          {label}: <strong className="font-mono uppercase">{st}</strong>
+                                        </span>
+                                        {st === "failed" && (
+                                          <button
+                                            type="button"
+                                            disabled={retryingJobId === jid}
+                                            onClick={() => handleRetryMailJob(jid)}
+                                            className="rounded border border-forest px-2 py-0.5 font-mono text-[10px] uppercase text-forest hover:bg-forest hover:text-white disabled:opacity-50"
+                                          >
+                                            {retryingJobId === jid ? "..." : "Retry"}
+                                          </button>
+                                        )}
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })
+                )}
               </div>
             </div>
           )}

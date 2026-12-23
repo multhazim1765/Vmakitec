@@ -1,50 +1,171 @@
 import nodemailer from "nodemailer";
+import { formatInr, type ServerBookingCalculation } from "./pricing";
 
 export interface EmailPayload {
   to: string;
+  replyTo?: string;
   subject: string;
   text: string;
   html: string;
 }
 
-/**
- * Transactional email dispatcher using Nodemailer + SMTP.
- * In development / testing (MAIL_DRY_RUN=true or missing SMTP_HOST),
- * messages are logged safely without sending real emails.
- */
-export async function sendEmail(payload: EmailPayload): Promise<{ delivered: boolean; dryRun: boolean }> {
-  const dryRun = process.env.MAIL_DRY_RUN !== "false" || !process.env.SMTP_HOST;
-
-  if (dryRun) {
-    console.info("[mailer:dry-run]", {
-      to: payload.to,
-      subject: payload.subject,
-    });
-    return { delivered: true, dryRun: true };
-  }
-
-  const transporter = nodemailer.createTransport({
-    host: process.env.SMTP_HOST,
-    port: Number(process.env.SMTP_PORT || "587"),
-    secure: process.env.SMTP_SECURE === "true",
-    auth:
-      process.env.SMTP_USER && process.env.SMTP_PASSWORD
-        ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD }
-        : undefined,
-  });
-
-  await transporter.sendMail({
-    from: process.env.SMTP_FROM || "VMAKITEC <vmakitec@gmail.com>",
-    to: payload.to,
-    subject: payload.subject,
-    text: payload.text,
-    html: payload.html,
-  });
-
-  return { delivered: true, dryRun: false };
+export interface SendResult {
+  status: "simulated" | "smtp_accepted" | "failed" | "unknown";
+  messageId?: string;
+  errorCode?: string;
 }
 
-export function buildEnquiryEmail(lead: {
+const SAFE_EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
+
+function escapeHtml(s: string): string {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function sanitizeHeader(value: string): string {
+  return String(value).replace(/[\r\n]+/g, " ").trim().slice(0, 240);
+}
+
+function getTrustedBaseUrl(): string {
+  const raw = process.env.NEXT_PUBLIC_APP_URL || process.env.BETTER_AUTH_URL || "https://www.vmakitec.tech";
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.origin;
+    }
+  } catch {
+    // fallback below
+  }
+  return "https://www.vmakitec.tech";
+}
+
+function getVerifiedSender(): string {
+  return process.env.SMTP_FROM || "VMAKITEC <hello@vmakitec.tech>";
+}
+
+export function getAdminEmail(): string {
+  const addr = process.env.ADMIN_NOTIFICATION_EMAIL || "vmakitec@gmail.com";
+  return SAFE_EMAIL_RE.test(addr) ? addr : "vmakitec@gmail.com";
+}
+
+/**
+ * Sends a single email via Nodemailer + Resend SMTP (STARTTLS on port 587).
+ * - Never sends real mail when MAIL_DRY_RUN !== 'false'.
+ * - Never falls back to Gmail sending when credentials are missing.
+ * - Fixed verified sender only; visitor input is NEVER placed in From.
+ */
+export async function sendEmail(payload: EmailPayload): Promise<SendResult> {
+  const dryRun = process.env.MAIL_DRY_RUN !== "false";
+
+  if (dryRun) {
+    console.info("[mailer:simulated]", {
+      to: payload.to,
+      replyTo: payload.replyTo,
+      subject: sanitizeHeader(payload.subject),
+    });
+    return { status: "simulated", messageId: `sim_${Date.now()}` };
+  }
+
+  const host = process.env.SMTP_HOST || "";
+  const user = process.env.SMTP_USER || "";
+  const pass = process.env.SMTP_PASSWORD || "";
+  const from = getVerifiedSender();
+
+  if (!host || !user || !pass) {
+    console.error("[mailer:config-error] Missing SMTP_HOST, SMTP_USER, or SMTP_PASSWORD in live mode.");
+    return { status: "failed", errorCode: "SMTP_CONFIG_MISSING" };
+  }
+
+  // Never permit accidental Gmail SMTP fallback when sending through Resend
+  if (from.toLowerCase().includes("@gmail.com") && host.toLowerCase().includes("resend.com")) {
+    console.error("[mailer:config-error] Cannot send from a @gmail.com address via Resend SMTP.");
+    return { status: "failed", errorCode: "UNVERIFIED_GMAIL_SENDER" };
+  }
+
+  if (!SAFE_EMAIL_RE.test(payload.to)) {
+    return { status: "failed", errorCode: "INVALID_RECIPIENT" };
+  }
+
+  const port = Number(process.env.SMTP_PORT || "587");
+  const secure = process.env.SMTP_SECURE === "true";
+
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    requireTLS: !secure, // Enforce STARTTLS on port 587
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 10000,
+    auth: { user, pass },
+  });
+
+  try {
+    const info = await transporter.sendMail({
+      from,
+      to: payload.to,
+      replyTo: payload.replyTo && SAFE_EMAIL_RE.test(payload.replyTo) ? payload.replyTo : undefined,
+      subject: sanitizeHeader(payload.subject),
+      text: payload.text,
+      html: payload.html,
+    });
+    return { status: "smtp_accepted", messageId: info.messageId };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "UNKNOWN_SMTP_ERROR";
+    const isTimeout = /timeout|ETIMEDOUT|ESOCKETTIMEDOUT/i.test(msg);
+    const code = isTimeout ? "SMTP_TIMEOUT_UNKNOWN" : "SMTP_SEND_FAILED";
+    console.error("[mailer:error]", { code, to: payload.to });
+    return { status: isTimeout ? "unknown" : "failed", errorCode: code };
+  }
+}
+
+function wrapBrandedHtml(eyebrow: string, heading: string, bodyHtml: string, footerNote: string): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background-color:#F8F8F3;color:#111411;font-family:Manrope,Arial,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#F8F8F3;padding:28px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background-color:#FFFFFF;border:1px solid #D9DDD5;border-radius:8px;overflow:hidden;">
+          <tr>
+            <td style="background-color:#0B0D0C;padding:20px 28px;">
+              <span style="font-size:16px;font-weight:700;letter-spacing:-0.02em;color:#F8F8F3;">VMAKITEC</span>
+              <span style="display:inline-block;margin-left:10px;font-family:monospace;font-size:10px;letter-spacing:0.16em;color:#B7F34A;text-transform:uppercase;">WE MAKE IT EASY</span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px;">
+              <p style="margin:0 0 8px 0;font-family:monospace;font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:#28543A;">${escapeHtml(eyebrow)}</p>
+              <h1 style="margin:0 0 20px 0;font-size:24px;line-height:1.2;font-weight:600;color:#111411;">${escapeHtml(heading)}</h1>
+              ${bodyHtml}
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#EFF3E9;border-top:1px solid #D9DDD5;padding:18px 28px;font-size:12px;line-height:1.5;color:#555D55;">
+              ${footerNote}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+function row(label: string, value: string): string {
+  return `<tr>
+    <td style="padding:9px 0;border-top:1px solid #D9DDD5;font-family:monospace;font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:#555D55;width:150px;vertical-align:top;">${escapeHtml(label)}</td>
+    <td style="padding:9px 0;border-top:1px solid #D9DDD5;font-size:14px;color:#111411;vertical-align:top;">${escapeHtml(value)}</td>
+  </tr>`;
+}
+
+export interface EnquiryEmailData {
+  reference: string;
   name: string;
   email: string;
   phone: string;
@@ -52,44 +173,196 @@ export function buildEnquiryEmail(lead: {
   service: string;
   budget?: string | null;
   description: string;
-}): EmailPayload {
-  const adminEmail = process.env.ADMIN_NOTIFICATION_EMAIL || "vmakitec@gmail.com";
-  const subject = `New Project Enquiry: ${lead.service} — ${lead.name}`;
-  const text = [
-    `New enquiry submitted on VMAKITEC 3.0`,
-    `Name: ${lead.name}`,
-    `Email: ${lead.email}`,
-    `Phone: ${lead.phone}`,
-    lead.companyName ? `Company: ${lead.companyName}` : null,
-    `Service: ${lead.service}`,
-    lead.budget ? `Estimated Budget: ${lead.budget}` : null,
+}
+
+export function buildEnquiryEmails(data: EnquiryEmailData): {
+  staff: EmailPayload;
+  customer: EmailPayload;
+} {
+  const adminEmail = getAdminEmail();
+  const baseUrl = getTrustedBaseUrl();
+  const firstName = data.name.trim().split(/\s+/)[0] || data.name;
+
+  // 1. Staff Alert (Enquiry)
+  const staffSubject = `[${data.reference}] New enquiry — ${data.service}`;
+  const staffText = [
+    `New enquiry received (${data.reference})`,
+    `Service: ${data.service}`,
+    `Name: ${data.name}`,
+    `Email: ${data.email}`,
+    `Phone: ${data.phone}`,
+    data.companyName ? `Company: ${data.companyName}` : null,
+    data.budget ? `Budget: ${data.budget}` : null,
     ``,
-    `Description:`,
-    lead.description,
-  ]
-    .filter(Boolean)
-    .join("\n");
+    `Project Brief:`,
+    data.description,
+    ``,
+    `Review in dashboard: ${baseUrl}/dashboard?module=leads&ref=${encodeURIComponent(data.reference)}`,
+  ].filter(Boolean).join("\n");
 
-  const escape = (s: string) =>
-    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const staffHtml = wrapBrandedHtml(
+    `STAFF ALERT · ${data.reference}`,
+    `New enquiry — ${data.service}`,
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+      ${row("Reference", data.reference)}
+      ${row("Name", data.name)}
+      ${row("Email", data.email)}
+      ${row("Phone", data.phone)}
+      ${data.companyName ? row("Company", data.companyName) : ""}
+      ${row("Service", data.service)}
+      ${data.budget ? row("Budget", data.budget) : ""}
+    </table>
+    <p style="margin:20px 0 6px 0;font-family:monospace;font-size:11px;text-transform:uppercase;color:#555D55;">Project Brief</p>
+    <p style="margin:0 0 22px 0;font-size:14px;line-height:1.6;color:#111411;white-space:pre-wrap;">${escapeHtml(data.description)}</p>
+    <a href="${escapeHtml(`${baseUrl}/dashboard?module=leads&ref=${encodeURIComponent(data.reference)}`)}" style="display:inline-block;background-color:#B7F34A;color:#0B0D0C;text-decoration:none;font-size:13px;font-weight:700;padding:12px 20px;border-radius:6px;">Open in Admin Dashboard ↗</a>`,
+    `Reply directly to this email to reach ${escapeHtml(data.name)} (${escapeHtml(data.email)}) from Gmail.`
+  );
 
-  const html = `
-    <div style="font-family: Arial, sans-serif; color: #171815; background: #F8F7F2; padding: 24px;">
-      <div style="max-width: 600px; margin: 0 auto; background: #FFFFFF; border: 1px solid #D4D3CD; padding: 24px;">
-        <p style="font-family: monospace; font-size: 11px; text-transform: uppercase; color: #62635E; letter-spacing: 0.08em;">VMAKITEC / New Enquiry</p>
-        <h1 style="font-size: 22px; margin: 8px 0 20px;">${escape(lead.service)}</h1>
-        <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
-          <tr><td style="padding: 8px 0; border-top: 1px solid #D4D3CD; color: #62635E; width: 140px;">Name</td><td style="padding: 8px 0; border-top: 1px solid #D4D3CD;">${escape(lead.name)}</td></tr>
-          <tr><td style="padding: 8px 0; border-top: 1px solid #D4D3CD; color: #62635E;">Email</td><td style="padding: 8px 0; border-top: 1px solid #D4D3CD;">${escape(lead.email)}</td></tr>
-          <tr><td style="padding: 8px 0; border-top: 1px solid #D4D3CD; color: #62635E;">Phone</td><td style="padding: 8px 0; border-top: 1px solid #D4D3CD;">${escape(lead.phone)}</td></tr>
-          ${lead.companyName ? `<tr><td style="padding: 8px 0; border-top: 1px solid #D4D3CD; color: #62635E;">Company</td><td style="padding: 8px 0; border-top: 1px solid #D4D3CD;">${escape(lead.companyName)}</td></tr>` : ""}
-          ${lead.budget ? `<tr><td style="padding: 8px 0; border-top: 1px solid #D4D3CD; color: #62635E;">Budget</td><td style="padding: 8px 0; border-top: 1px solid #D4D3CD;">${escape(lead.budget)}</td></tr>` : ""}
-        </table>
-        <p style="margin-top: 20px; font-size: 12px; text-transform: uppercase; color: #62635E; font-family: monospace;">Project Description</p>
-        <p style="font-size: 14px; line-height: 1.6; white-space: pre-wrap;">${escape(lead.description)}</p>
-      </div>
+  // 2. Customer Receipt (Enquiry) — no arbitrary visitor text or links echoed back
+  const customerSubject = `VMAKITEC received your enquiry • ${data.reference}`;
+  const customerText = [
+    `Hi ${firstName},`,
+    ``,
+    `Thank you for reaching out to VMAKITEC. We have received your enquiry.`,
+    `Reference: ${data.reference}`,
+    `Service: ${data.service}`,
+    ``,
+    `Next step: Our team will review your enquiry and follow up with you manually.`,
+    `Feel free to reply to this email if you would like to share additional details.`,
+    ``,
+    `— VMAKITEC · WE MAKE IT EASY`,
+    `Chennai, Tamil Nadu, India`,
+  ].join("\n");
+
+  const customerHtml = wrapBrandedHtml(
+    `ACKNOWLEDGEMENT · ${data.reference}`,
+    `Thanks, ${firstName}. We received your enquiry.`,
+    `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.6;color:#555D55;">Our team has logged your project enquiry and will review it shortly. Feel free to reply directly to this email if you have more details to add.</p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+      ${row("Reference", data.reference)}
+      ${row("Service", data.service)}
+      ${row("Status", "Received — pending review")}
+    </table>`,
+    `VMAKITEC Services and Tech Solutions · Chennai, India. Simply reply to this email to contact our team.`
+  );
+
+  return {
+    staff: { to: adminEmail, replyTo: data.email, subject: staffSubject, text: staffText, html: staffHtml },
+    customer: { to: data.email, replyTo: adminEmail, subject: customerSubject, text: customerText, html: customerHtml },
+  };
+}
+
+export interface BookingEmailData extends EnquiryEmailData {
+  calculation: ServerBookingCalculation;
+  deadline?: string | null;
+  preferredConsultationAt?: string | null;
+}
+
+export function buildBookingEmails(data: BookingEmailData): {
+  staff: EmailPayload;
+  customer: EmailPayload;
+} {
+  const adminEmail = getAdminEmail();
+  const baseUrl = getTrustedBaseUrl();
+  const firstName = data.name.trim().split(/\s+/)[0] || data.name;
+  const c = data.calculation;
+  const estimateLabel = c.isCustom
+    ? "Quote after review"
+    : `From ${formatInr(c.estimatedTotal!)} ${c.billingPeriod}`;
+
+  const breakdownLines = c.isCustom
+    ? [`Plan: Custom quote${c.alsoInclude.length ? ` (also include: ${c.alsoInclude.join(", ")})` : ""}`]
+    : [
+        `Plan: ${c.tierLabel} (${c.scopeSummary}) — ${formatInr(c.baseAmount!)}`,
+        c.quantity > 0 ? `${c.service.unit[0]} × ${c.quantity} — ${formatInr(c.unitsAmount)}` : null,
+        ...c.extraItems.map((e) => `${e.label} — ${formatInr(e.amount)}`),
+      ].filter((v): v is string => Boolean(v));
+
+  // 3. Staff Alert (Booking Request)
+  const staffSubject = `[${data.reference}] New booking request — ${c.service.title}`;
+  const staffText = [
+    `New booking request received (${data.reference})`,
+    `Service: ${c.service.title}`,
+    `Package: ${c.tierLabel}`,
+    `Estimate: ${estimateLabel}`,
+    ...breakdownLines,
+    ``,
+    `Name: ${data.name}`,
+    `Email: ${data.email}`,
+    `Phone: ${data.phone}`,
+    data.companyName ? `Company: ${data.companyName}` : null,
+    data.budget ? `Budget: ${data.budget}` : null,
+    data.deadline ? `Preferred timing: ${data.deadline}` : null,
+    data.preferredConsultationAt ? `Preferred call (Asia/Kolkata): ${data.preferredConsultationAt}` : null,
+    ``,
+    `Project Brief:`,
+    data.description,
+    ``,
+    `Review in dashboard: ${baseUrl}/dashboard?module=leads&ref=${encodeURIComponent(data.reference)}`,
+  ].filter(Boolean).join("\n");
+
+  const staffHtml = wrapBrandedHtml(
+    `BOOKING REQUEST · ${data.reference}`,
+    `${c.service.title} — ${c.tierLabel}`,
+    `<div style="margin:0 0 18px 0;padding:14px 16px;background-color:#EFF3E9;border-left:3px solid #B7F34A;border-radius:4px;">
+      <p style="margin:0;font-family:monospace;font-size:10px;text-transform:uppercase;color:#28543A;">Indicative Estimate</p>
+      <p style="margin:4px 0 0 0;font-size:20px;font-weight:700;color:#111411;">${escapeHtml(estimateLabel)}</p>
     </div>
-  `;
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+      ${row("Reference", data.reference)}
+      ${row("Name", data.name)}
+      ${row("Email", data.email)}
+      ${row("Phone", data.phone)}
+      ${data.companyName ? row("Company", data.companyName) : ""}
+      ${data.budget ? row("Budget", data.budget) : ""}
+      ${data.deadline ? row("Timing", data.deadline) : ""}
+      ${data.preferredConsultationAt ? row("Preferred Call", `${data.preferredConsultationAt} (IST)`) : ""}
+    </table>
+    <p style="margin:18px 0 6px 0;font-family:monospace;font-size:11px;text-transform:uppercase;color:#555D55;">Itemized Selection</p>
+    <ul style="margin:0 0 18px 0;padding-left:18px;font-size:14px;line-height:1.6;color:#111411;">
+      ${breakdownLines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}
+    </ul>
+    <p style="margin:0 0 6px 0;font-family:monospace;font-size:11px;text-transform:uppercase;color:#555D55;">Project Brief</p>
+    <p style="margin:0 0 22px 0;font-size:14px;line-height:1.6;color:#111411;white-space:pre-wrap;">${escapeHtml(data.description)}</p>
+    <a href="${escapeHtml(`${baseUrl}/dashboard?module=leads&ref=${encodeURIComponent(data.reference)}`)}" style="display:inline-block;background-color:#B7F34A;color:#0B0D0C;text-decoration:none;font-size:13px;font-weight:700;padding:12px 20px;border-radius:6px;">Review Booking in Dashboard ↗</a>`,
+    `Manual confirmation required. Reply to this email to contact ${escapeHtml(data.name)} directly.`
+  );
 
-  return { to: adminEmail, subject, text, html };
+  // 4. Customer Receipt (Booking Request) — no arbitrary visitor text or internal links
+  const customerSubject = `VMAKITEC received your booking request • ${data.reference}`;
+  const customerText = [
+    `Hi ${firstName},`,
+    ``,
+    `We have received your booking request.`,
+    `Reference: ${data.reference}`,
+    `Service: ${c.service.title}`,
+    `Package: ${c.tierLabel}`,
+    `Estimate: ${estimateLabel}`,
+    `Status: Pending review`,
+    ``,
+    `Estimate only. No payment has been taken. We will confirm availability and final scope separately.`,
+    `Reply to this email if you would like to share additional details.`,
+    ``,
+    `— VMAKITEC · WE MAKE IT EASY`,
+  ].join("\n");
+
+  const customerHtml = wrapBrandedHtml(
+    `BOOKING RECEIPT · ${data.reference}`,
+    `Booking request received, ${firstName}.`,
+    `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.6;color:#555D55;">Estimate only. No payment is taken. Our team will review your request and confirm availability separately.</p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+      ${row("Reference", data.reference)}
+      ${row("Service", c.service.title)}
+      ${row("Package", c.tierLabel)}
+      ${row("Estimate", estimateLabel)}
+      ${row("Status", "Pending review")}
+    </table>
+    <p style="margin:18px 0 0 0;font-size:13px;line-height:1.6;color:#555D55;">Selected options: ${escapeHtml(breakdownLines.join(" · "))}</p>`,
+    `VMAKITEC Services and Tech Solutions · Chennai, India. Reply to this email with any additional details.`
+  );
+
+  return {
+    staff: { to: adminEmail, replyTo: data.email, subject: staffSubject, text: staffText, html: staffHtml },
+    customer: { to: data.email, replyTo: adminEmail, subject: customerSubject, text: customerText, html: customerHtml },
+  };
 }
