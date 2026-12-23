@@ -61,6 +61,10 @@ function splitStatements(sql) {
     .filter(Boolean);
 }
 
+function normalizeSql(raw) {
+  return raw.replace(/\r\n/g, "\n");
+}
+
 async function run() {
   loadEnvFile();
   const files = fs
@@ -80,7 +84,7 @@ async function run() {
     `[migrate] Found ${files.length} migration file(s). Mode: ${dryRun ? "DRY RUN" : "APPLY"} | TLS: ${ssl ? "verified (TLSv1.2+)" : "off (local)"}`
   );
   for (const f of files) {
-    const content = fs.readFileSync(path.join(migrationsDir, f), "utf8");
+    const content = normalizeSql(fs.readFileSync(path.join(migrationsDir, f), "utf8"));
     const checksum = crypto.createHash("sha256").update(content).digest("hex").slice(0, 16);
     console.log(`  - ${f} (sha256:${checksum}, ${content.length} bytes)`);
   }
@@ -124,11 +128,16 @@ async function run() {
     const applied = new Map(rows.map((r) => [r.filename, r.checksum]));
 
     for (const f of files) {
-      const content = fs.readFileSync(path.join(migrationsDir, f), "utf8");
+      const raw = fs.readFileSync(path.join(migrationsDir, f), "utf8");
+      const content = normalizeSql(raw);
       const checksum = crypto.createHash("sha256").update(content).digest("hex");
+      const crlfChecksum = crypto
+        .createHash("sha256")
+        .update(content.replace(/\n/g, "\r\n"))
+        .digest("hex");
       if (applied.has(f)) {
         const stored = applied.get(f);
-        if (stored !== checksum) {
+        if (stored !== checksum && stored !== crlfChecksum) {
           throw new Error(
             `Checksum mismatch for already-applied migration "${f}" (stored: ${String(stored).slice(0, 12)}, current: ${checksum.slice(0, 12)}). Refusing to continue.`
           );
@@ -140,7 +149,14 @@ async function run() {
       console.log(`[migrate] Applying: ${f}...`);
       const statements = splitStatements(content);
       for (const stmt of statements) {
-        await conn.query(stmt);
+        // TiDB must see public_ref and preferred_consultation_at before AFTER references them.
+        const steps = isTidbCloud && /^ALTER TABLE leads\s+ADD COLUMN/i.test(stmt)
+          ? stmt.replace(/^ALTER TABLE leads\s+/i, "").split(/,\s*(?=ADD COLUMN)/i)
+              .map(part => "ALTER TABLE leads " + part)
+          : [stmt];
+        for (const step of steps) {
+          await conn.query(step);
+        }
       }
       await conn.query("INSERT INTO schema_migrations (filename, checksum) VALUES (?, ?)", [
         f,
@@ -157,6 +173,6 @@ async function run() {
 }
 
 run().catch((err) => {
-  console.error("[migrate] Error:", err.message);
+  console.error("[migrate] Error:", err.code || "migration or checksum check failed", err.errno || "");
   process.exit(1);
 });

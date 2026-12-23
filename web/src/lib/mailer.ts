@@ -3,6 +3,7 @@ import { formatInr, type ServerBookingCalculation } from "./pricing";
 
 export interface EmailPayload {
   to: string;
+  contactKind?: "staff" | "receipt";
   replyTo?: string;
   subject: string;
   text: string;
@@ -53,26 +54,34 @@ export function getAdminEmail(): string {
 
 /**
  * Sends a single email via Nodemailer + Resend SMTP (STARTTLS on port 587).
- * - Never sends real mail when MAIL_DRY_RUN !== 'false'.
+ * - Contact mail has its own production switch. Other flows use MAIL_DRY_RUN.
  * - Never falls back to Gmail sending when credentials are missing.
  * - Fixed verified sender only; visitor input is NEVER placed in From.
  */
 export async function sendEmail(payload: EmailPayload): Promise<SendResult> {
-  const dryRun = process.env.MAIL_DRY_RUN !== "false";
+  const dryRun = payload.contactKind
+    ? process.env.CONTACT_MAIL_DRY_RUN !== "false" ||
+      Boolean(process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production")
+    : process.env.MAIL_DRY_RUN !== "false";
 
   if (dryRun) {
-    console.info("[mailer:simulated]", {
-      to: payload.to,
-      replyTo: payload.replyTo,
-      subject: sanitizeHeader(payload.subject),
-    });
     return { status: "simulated", messageId: `sim_${Date.now()}` };
   }
 
   const host = process.env.SMTP_HOST || "";
   const user = process.env.SMTP_USER || "";
   const pass = process.env.SMTP_PASSWORD || "";
-  const from = getVerifiedSender();
+  // Contact routing is server-only. Booking and invitation emails use their existing sender.
+  const from = payload.contactKind ? "VMAKITEC <noreply@vmakitec.tech>" : getVerifiedSender();
+  const cc = payload.contactKind === "staff"
+    ? [...new Set((process.env.CONTACT_TEAM_CC || "").split(",").map(v => v.trim().toLowerCase())
+        .filter(v => v && v !== payload.to.toLowerCase()))]
+    : [];
+  if (payload.contactKind === "staff" &&
+      (cc.length !== 2 || cc.some(v => !/^[a-z0-9._%+-]+@gmail\.com$/.test(v)))) {
+    console.error("[mailer:config-error] Check CONTACT_TEAM_CC");
+    return { status: "failed", errorCode: "CONTACT_CC_CONFIG" };
+  }
 
   if (!host || !user || !pass) {
     console.error("[mailer:config-error] Missing SMTP_HOST, SMTP_USER, or SMTP_PASSWORD in live mode.");
@@ -107,17 +116,22 @@ export async function sendEmail(payload: EmailPayload): Promise<SendResult> {
     const info = await transporter.sendMail({
       from,
       to: payload.to,
+      ...(cc.length ? { cc } : {}),
       replyTo: payload.replyTo && SAFE_EMAIL_RE.test(payload.replyTo) ? payload.replyTo : undefined,
       subject: sanitizeHeader(payload.subject),
       text: payload.text,
       html: payload.html,
     });
+    if (info.rejected?.length) {
+      // Do not automatically retry the whole envelope after partial acceptance.
+      return { status: "unknown", messageId: info.messageId, errorCode: "SMTP_PARTIAL" };
+    }
     return { status: "smtp_accepted", messageId: info.messageId };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "UNKNOWN_SMTP_ERROR";
     const isTimeout = /timeout|ETIMEDOUT|ESOCKETTIMEDOUT/i.test(msg);
     const code = isTimeout ? "SMTP_TIMEOUT_UNKNOWN" : "SMTP_SEND_FAILED";
-    console.error("[mailer:error]", { code, to: payload.to });
+    console.error("[mailer:error]", { code });
     return { status: isTimeout ? "unknown" : "failed", errorCode: code };
   }
 }
@@ -179,76 +193,57 @@ export function buildEnquiryEmails(data: EnquiryEmailData): {
   staff: EmailPayload;
   customer: EmailPayload;
 } {
-  const adminEmail = getAdminEmail();
+  const adminEmail = "vmakitec@gmail.com";
   const baseUrl = getTrustedBaseUrl();
-  const firstName = data.name.trim().split(/\s+/)[0] || data.name;
-
-  // 1. Staff Alert (Enquiry)
-  const staffSubject = `[${data.reference}] New enquiry — ${data.service}`;
+  const ref = data.reference;
+  const first = data.name.trim().split(/\s+/)[0];
+  const firstName = /^[\p{L}\p{M}'-]{1,40}$/u.test(first) ? first : "there";
+  const fields: [string, string][] = [
+    ["Reference", ref],
+    ["Full name", data.name],
+    ["Email address", data.email],
+    ["Phone number", data.phone],
+    ["Company name", data.companyName || "Not supplied"],
+    ["Required service", data.service],
+    ["Estimated budget", data.budget || "Not supplied"],
+  ];
+  const link = baseUrl + "/dashboard?module=leads&ref=" + encodeURIComponent(ref);
   const staffText = [
-    `New enquiry received (${data.reference})`,
-    `Service: ${data.service}`,
-    `Name: ${data.name}`,
-    `Email: ${data.email}`,
-    `Phone: ${data.phone}`,
-    data.companyName ? `Company: ${data.companyName}` : null,
-    data.budget ? `Budget: ${data.budget}` : null,
-    ``,
-    `Project Brief:`,
-    data.description,
-    ``,
-    `Review in dashboard: ${baseUrl}/dashboard?module=leads&ref=${encodeURIComponent(data.reference)}`,
-  ].filter(Boolean).join("\n");
-
-  const staffHtml = wrapBrandedHtml(
-    `STAFF ALERT · ${data.reference}`,
-    `New enquiry — ${data.service}`,
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
-      ${row("Reference", data.reference)}
-      ${row("Name", data.name)}
-      ${row("Email", data.email)}
-      ${row("Phone", data.phone)}
-      ${data.companyName ? row("Company", data.companyName) : ""}
-      ${row("Service", data.service)}
-      ${data.budget ? row("Budget", data.budget) : ""}
-    </table>
-    <p style="margin:20px 0 6px 0;font-family:monospace;font-size:11px;text-transform:uppercase;color:#555D55;">Project Brief</p>
-    <p style="margin:0 0 22px 0;font-size:14px;line-height:1.6;color:#111411;white-space:pre-wrap;">${escapeHtml(data.description)}</p>
-    <a href="${escapeHtml(`${baseUrl}/dashboard?module=leads&ref=${encodeURIComponent(data.reference)}`)}" style="display:inline-block;background-color:#B7F34A;color:#0B0D0C;text-decoration:none;font-size:13px;font-weight:700;padding:12px 20px;border-radius:6px;">Open in Admin Dashboard ↗</a>`,
-    `Reply directly to this email to reach ${escapeHtml(data.name)} (${escapeHtml(data.email)}) from Gmail.`
-  );
-
-  // 2. Customer Receipt (Enquiry) — no arbitrary visitor text or links echoed back
-  const customerSubject = `VMAKITEC received your enquiry • ${data.reference}`;
-  const customerText = [
-    `Hi ${firstName},`,
-    ``,
-    `Thank you for reaching out to VMAKITEC. We have received your enquiry.`,
-    `Reference: ${data.reference}`,
-    `Service: ${data.service}`,
-    ``,
-    `Next step: Our team will review your enquiry and follow up with you manually.`,
-    `Feel free to reply to this email if you would like to share additional details.`,
-    ``,
-    `— VMAKITEC · WE MAKE IT EASY`,
-    `Chennai, Tamil Nadu, India`,
+    "VMAKITEC | Website contact form",
+    ...fields.map(([label, value]) => label + ": " + value),
+    "", "Project description", data.description, "", "View enquiry: " + link,
+    "Reply to this message to contact the visitor."
   ].join("\n");
-
-  const customerHtml = wrapBrandedHtml(
-    `ACKNOWLEDGEMENT · ${data.reference}`,
-    `Thanks, ${firstName}. We received your enquiry.`,
-    `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.6;color:#555D55;">Our team has logged your project enquiry and will review it shortly. Feel free to reply directly to this email if you have more details to add.</p>
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
-      ${row("Reference", data.reference)}
-      ${row("Service", data.service)}
-      ${row("Status", "Received — pending review")}
-    </table>`,
-    `VMAKITEC Services and Tech Solutions · Chennai, India. Simply reply to this email to contact our team.`
+  const staffHtml = wrapBrandedHtml(
+    "Website contact form · " + ref, "New project enquiry",
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;overflow-wrap:anywhere;">
+      ${fields.map(([label, value]) => row(label, value)).join("")}
+    </table>
+    <p style="margin:20px 0 6px;font:11px monospace;color:#28543A;">PROJECT DESCRIPTION</p>
+    <div style="font-size:15px;line-height:1.6;overflow-wrap:anywhere;">${escapeHtml(data.description).replace(/\r?\n/g, "<br>")}</div>
+    <p style="margin:24px 0 6px;"><a href="${escapeHtml(link)}" style="display:inline-block;background-color:#B7F34A;color:#0B0D0C;padding:12px 20px;border-radius:6px;font-size:14px;text-decoration:none;">View enquiry ↗</a></p>`,
+    "Reply to this message to contact the visitor."
   );
 
+  const nextStep = "Our team will review your requirements and contact you about the next steps.";
+  const footer = "This is an automated acknowledgement. For follow-up, email vmakitec@gmail.com and include your reference.";
+  const customerHtml = wrapBrandedHtml(
+    "Enquiry received · " + ref, "Thanks, " + firstName + ".",
+    `<p style="font-size:15px;line-height:1.6;">We've received your project enquiry. ${nextStep}</p>
+     <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+       ${row("Reference", ref)}${row("Service", data.service)}${row("Status", "Received")}
+     </table>`, footer
+  );
+  const customerText = [
+    "Hi " + firstName + ",", "", "We've received your project enquiry.",
+    "Reference: " + ref, "Service: " + data.service, "", nextStep, "", footer,
+    "", "VMAKITEC · WE MAKE IT EASY"
+  ].join("\n");
   return {
-    staff: { to: adminEmail, replyTo: data.email, subject: staffSubject, text: staffText, html: staffHtml },
-    customer: { to: data.email, replyTo: adminEmail, subject: customerSubject, text: customerText, html: customerHtml },
+    staff: { contactKind: "staff", to: adminEmail, replyTo: data.email,
+      subject: "[" + ref + "] Website enquiry — " + data.service, text: staffText, html: staffHtml },
+    customer: { contactKind: "receipt", to: data.email,
+      subject: "VMAKITEC received your enquiry · " + ref, text: customerText, html: customerHtml }
   };
 }
 

@@ -42,12 +42,13 @@ export function cards(s){
  <ul>${[scope,...items].map(item=>'<li>'+check+'<span>'+escape(item)+'</span></li>').join('')}</ul>
  <button type="button" data-plan="${i}" class="vp-btn">Customize ${escape(tiers[i])} ${arrow}</button></article>`).join('')
 }
-const options=(id)=>catalog.map(s=>`<option value="${escape(s.id)}" ${s.id===id?'selected':''}>${escape(s.title)}</option>`).join('')
-export function template(){
- const s=catalog[0]
+const options=(id,list=catalog)=>list.map(s=>`<option value="${escape(s.id)}" ${s.id===id?'selected':''}>${escape(s.title)}</option>`).join('')
+export function template(items){
+ const list=Array.isArray(items)&&items.length?items:catalog
+ const s=list[0]
  return `<div class="vp-wrap">
- <div class="vp-tools"><div class="vp-kicker"><i></i> Services &amp; pricing</div><label class="vp-menu">All services <span>${catalog.length}</span> ↓<select data-menu aria-label="Select a service">${options(s.id)}</select></label></div>
- <nav class="vp-tabs" aria-label="Service categories">${catalog.map((c,i)=>`<button type="button" data-cat="${escape(c.id)}" aria-pressed="${i===0}">${escape(c.label)}</button>`).join('')}</nav>
+ <div class="vp-tools"><div class="vp-kicker"><i></i> Services &amp; pricing</div><label class="vp-menu">All services <span>${list.length}</span> ↓<select data-menu aria-label="Select a service">${options(s.id,list)}</select></label></div>
+ <nav class="vp-tabs" aria-label="Service categories">${list.map((c,i)=>`<button type="button" data-cat="${escape(c.id)}" aria-pressed="${i===0}">${escape(c.label)}</button>`).join('')}</nav>
  <div class="vp-title"><h2 data-heading>${escape(s.title)}</h2><button class="vp-topcustom" type="button" data-plan="-1">${tune} Custom quote</button></div>
  <p class="vp-sub" data-desc>${escape(s.intro)}</p>
  <div class="vp-grid" data-cards>${cards(s)}</div>
@@ -59,7 +60,7 @@ export function template(){
  <div class="vp-panel">
  <div class="vp-dtop"><small><span data-quick>VMAKITEC / PROJECT BRIEF</span></small><button type="button" aria-label="Close" data-close>×</button></div>
  <h3 data-dtitle>Customize your plan</h3>
- <label class="vp-field">Service<select data-service>${options(s.id)}</select></label>
+ <label class="vp-field">Service<select data-service>${options(s.id,list)}</select></label>
  <label class="vp-field">Package<select data-tier></select></label>
  <div data-options></div>
  <div class="vp-pair">
@@ -92,21 +93,22 @@ export function template(){
  <p class="vp-dnote">Review your draft before sending it. No payment is taken here.</p>
  </div></dialog>`
 }
-export function mount(root,{contacts=contact}={}){
+export function mount(root,{contacts=contact,items}={}){
+ const list=Array.isArray(items)&&items.length?items:catalog
  const $=key=>root.querySelector('[data-'+key+']')
  const pop=root.querySelector('dialog'),wrap=$('cards')
  const ac=new AbortController()
  const listen=(target,event,fn)=>target.addEventListener(event,fn,{signal:ac.signal})
- let service=catalog[0],draftService=service,tier=0,opener=null
+ let service=list[0],draftService=service,tier=0,opener=null
  function renderNextBar(s){
   const bar=$('nextbar')
   if(!bar)return
-  const idx=catalog.indexOf(s)
-  const prevIdx=(idx-1+catalog.length)%catalog.length
-  const nextIdx=(idx+1)%catalog.length
-  const prev=catalog[prevIdx]
-  const next=catalog[nextIdx]
-  const num=i=>String(i+1).padStart(2,'0')+' / '+String(catalog.length).padStart(2,'0')
+  const idx=list.indexOf(s)
+  const prevIdx=(idx-1+list.length)%list.length
+  const nextIdx=(idx+1)%list.length
+  const prev=list[prevIdx]
+  const next=list[nextIdx]
+  const num=i=>String(i+1).padStart(2,'0')+' / '+String(list.length).padStart(2,'0')
   bar.innerHTML=`<button type="button" class="vp-prevbtn" data-jump="${escape(prev.id)}" aria-label="Previous service: ${escape(prev.title)}">
    <span class="vp-previcon" aria-hidden="true">←</span>
    <span><small>Previous · ${num(prevIdx)}</small><b>${escape(prev.label)}</b></span>
@@ -117,7 +119,7 @@ export function mount(root,{contacts=contact}={}){
   </button>`
  }
  function show(id,scrollTop=false){
-  const s=catalog.find(c=>c.id===id)
+  const s=list.find(c=>c.id===id)
   if(!s)return
   service=s
   $('menu').value=id
@@ -253,22 +255,26 @@ export function mount(root,{contacts=contact}={}){
      website,
     }),
    })
-   const data=await res.json()
+   const data=await res.json().catch(()=>null)
+   if(!data||typeof data!=='object'||Array.isArray(data)||(res.ok&&data.ok!==true)){
+    statusEl.textContent=`We couldn't confirm your booking request (HTTP ${res.status}). Please contact us before resubmitting.`
+    return
+   }
    if(!res.ok){
-    statusEl.textContent=data.error||"We couldn't submit your request right now. Please try again shortly or use WhatsApp or Email below."
+    statusEl.textContent=res.status<500&&typeof data.error==='string'?data.error:"We couldn't submit your request right now. Please try again shortly or use WhatsApp or Email below."
     return
    }
    const ref=data.reference||''
-   const simulated=data.mailStatus?.customer==='simulated'||data.mailStatus?.customer==='failed'
+   const mailUnconfirmed=data.mailStatus?.customer!=='smtp_accepted'
    confirmEl.hidden=false
    confirmEl.innerHTML=`<strong>Booking request received</strong>
     <p>${escape(data.message||'Pending review. Estimate only — no payment is taken.')}</p>
     ${ref?`<div class="vp-refrow"><span>Reference: <code>${escape(ref)}</code></span><button type="button" data-copy-ref="${escape(ref)}">Copy reference</button></div>`:''}
-    ${simulated?'<small>Saved in queue. Email acknowledgement is in preview/simulation mode.</small>':''}`
+    ${mailUnconfirmed?'<small>Please keep your reference. We couldn’t confirm that a receipt was sent.</small>':''}`
    for(const k of ['notes','bcall','budget','time'])if($(k))$(k).value=''
    confirmEl.scrollIntoView({behavior:'smooth',block:'nearest'})
   }catch{
-   statusEl.textContent='Network error while submitting your booking request. Please try again.'
+   statusEl.textContent='We lost the connection before confirming your booking. Please contact us before resubmitting.'
   }finally{
    btn.disabled=false
    btn.innerHTML=originalHtml
@@ -305,7 +311,7 @@ export function mount(root,{contacts=contact}={}){
   else if(b.dataset.send)send(b.dataset.send)
  })
  listen($('menu'),'change',e=>show(e.target.value))
- listen($('service'),'change',e=>{draftService=catalog.find(c=>c.id===e.target.value)||service;fields()})
+ listen($('service'),'change',e=>{draftService=list.find(c=>c.id===e.target.value)||service;fields()})
  listen($('tier'),'change',e=>{tier=Number(e.target.value);fields()})
  listen(pop,'input',e=>{if(e.target.tagName!=='SELECT')update()})
  listen(pop,'close',()=>{if(opener?.isConnected)opener.focus({preventScroll:true})})

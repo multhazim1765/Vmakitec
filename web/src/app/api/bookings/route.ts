@@ -1,3 +1,4 @@
+import { logSubmissionError, unavailable } from "@/lib/submission-error";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { bookingRequestSchema } from "@/lib/validation";
@@ -57,6 +58,14 @@ function validatePreferredConsultation(raw: string | undefined): {
 }
 
 export async function POST(request: Request) {
+  try {
+    return await submit(request);
+  } catch (err) {
+    return unavailable("bookings.prepare", err);
+  }
+}
+
+async function submit(request: Request) {
   let body: unknown;
   try {
     body = await request.json();
@@ -196,7 +205,12 @@ export async function POST(request: Request) {
     alsoInclude: calculation.alsoInclude,
   });
 
-  const conn = await pool.getConnection();
+  let conn;
+  try {
+    conn = await pool.getConnection();
+  } catch (err) {
+    return unavailable("bookings.connect", err);
+  }
   let leadId = 0;
   let mailJobs = { staffJobId: 0, customerJobId: 0 };
 
@@ -275,7 +289,7 @@ export async function POST(request: Request) {
     await conn.commit();
   } catch (err) {
     await conn.rollback().catch(() => {});
-    console.error("[bookings] Database error:", err instanceof Error ? err.message : "UNKNOWN_DB_ERROR");
+    logSubmissionError("bookings.transaction", err);
     return NextResponse.json(
       { error: "We couldn't submit your request right now. Please try again shortly or contact us directly." },
       { status: 500 }
@@ -284,7 +298,10 @@ export async function POST(request: Request) {
     conn.release();
   }
 
-  const mailStatus = await dispatchLeadEmails(pool, mailJobs, emails);
+  const mailStatus = await dispatchLeadEmails(pool, mailJobs, emails).catch((err) => {
+    logSubmissionError("bookings.mailAfterCommit", err);
+    return { staff: "unknown", customer: "unknown" } as const;
+  });
 
   return NextResponse.json(
     {
