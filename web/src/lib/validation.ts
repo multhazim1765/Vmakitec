@@ -21,6 +21,34 @@ export const contactEnquirySchema = z.object({
   website: z.string().max(0).optional().or(z.literal("")),
 });
 
+export const bookingRequestSchema = z.object({
+  serviceId: z.string().trim().min(1).max(60),
+  tierIndex: z.number().int().min(-1).max(2),
+  quantity: z.number().int().min(0).max(50).default(0),
+  extraIndices: z.array(z.number().int().min(0).max(20)).max(20).default([]),
+  alsoIncludeIds: z.array(z.string().trim().max(60)).max(15).default([]),
+  expectedTotal: z.number().int().nonnegative().nullable().optional(),
+  name: z.string().trim().min(2, "Please enter your full name.").max(120),
+  email: z.string().trim().email("Please enter a valid email address.").max(191),
+  phone: z
+    .string()
+    .trim()
+    .min(7, "Please enter a valid phone number.")
+    .max(30)
+    .regex(/^[+\d\s\-()]+$/, "Phone number contains invalid characters."),
+  companyName: z.string().trim().max(150).optional().or(z.literal("")),
+  budget: z.string().trim().max(120).optional().or(z.literal("")),
+  deadline: z.string().trim().max(120).optional().or(z.literal("")),
+  preferredConsultationAt: z.string().trim().max(40).optional().or(z.literal("")),
+  description: z
+    .string()
+    .trim()
+    .min(10, "Please share a brief description of your project.")
+    .max(4000),
+  // Honeypot anti-spam field
+  website: z.string().max(0).optional().or(z.literal("")),
+});
+
 export const feedbackSchema = z.object({
   clientName: z.string().trim().min(2, "Please enter your name.").max(120),
   role: z.string().trim().max(120).optional().or(z.literal("")),

@@ -27,7 +27,12 @@ export function ContactForm({ initialServiceSlug, dark = false }: ContactFormPro
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
-  const [success, setSuccess] = useState<string | null>(null);
+  const [success, setSuccess] = useState<{
+    message: string;
+    reference?: string;
+    mailSimulated?: boolean;
+  } | null>(null);
+  const [copiedRef, setCopiedRef] = useState(false);
 
   useEffect(() => {
     if (matchedService) {
@@ -66,10 +71,18 @@ export function ContactForm({ initialServiceSlug, dark = false }: ContactFormPro
         return;
       }
 
-      setSuccess(
-        data.message ||
-          "Thank you. Your project enquiry has been received and our team will respond shortly."
-      );
+      const refCode = typeof data.reference === "string" ? data.reference : undefined;
+      const customerStatus = data.mailStatus?.customer;
+      setSuccess({
+        message:
+          data.message ||
+          (refCode
+            ? `Thanks, we’ve received your enquiry. Your reference is ${refCode}.`
+            : "Thanks, we’ve received your enquiry."),
+        reference: refCode,
+        mailSimulated: customerStatus === "simulated" || customerStatus === "failed",
+      });
+      setCopiedRef(false);
       setName("");
       setEmail("");
       setPhone("");
@@ -113,10 +126,37 @@ export function ContactForm({ initialServiceSlug, dark = false }: ContactFormPro
               : "border-forest bg-paper-secondary text-ink"
           }`}
         >
-          <p className={`font-mono text-[11px] uppercase tracking-[0.08em] ${dark ? "text-lime" : "text-forest"}`}>
-            Enquiry received
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className={`font-mono text-[11px] uppercase tracking-[0.08em] ${dark ? "text-lime" : "text-forest"}`}>
+              Enquiry received
+            </p>
+            {success.reference && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(success.reference!);
+                    setCopiedRef(true);
+                  } catch {
+                    setCopiedRef(false);
+                  }
+                }}
+                className={`rounded-[4px] border px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.06em] transition-colors ${
+                  dark
+                    ? "border-lime/50 text-lime hover:bg-lime hover:text-carbon"
+                    : "border-forest/40 text-forest hover:bg-forest hover:text-white"
+                }`}
+              >
+                {copiedRef ? "Copied" : `Copy ${success.reference}`}
+              </button>
+            )}
+          </div>
+          <p className="mt-2">{success.message}</p>
+          <p className={`mt-2 text-xs ${dark ? "text-inverse/65" : "text-secondary"}`}>
+            {success.mailSimulated
+              ? "Your enquiry is saved. Email confirmation is currently in preview/simulation mode — our team will follow up directly."
+              : "Our team will review your enquiry and respond manually."}
           </p>
-          <p className="mt-2">{success}</p>
         </div>
       )}
 
@@ -127,7 +167,35 @@ export function ContactForm({ initialServiceSlug, dark = false }: ContactFormPro
             dark ? "border-lime/70 bg-graphite text-lime" : "border-forest bg-paper-secondary text-forest"
           }`}
         >
-          {error}
+          <p>{error}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <a
+              href={`https://wa.me/919600244885?text=${encodeURIComponent(
+                `Hi VMAKITEC, I'd like to discuss a ${service || "project"}${name ? ` (Name: ${name})` : ""}.`
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`rounded-[4px] border px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.05em] transition-colors ${
+                dark
+                  ? "border-lime text-lime hover:bg-lime hover:text-carbon"
+                  : "border-forest text-forest hover:bg-forest hover:text-white"
+              }`}
+            >
+              Contact via WhatsApp ↗
+            </a>
+            <a
+              href={`mailto:vmakitec@gmail.com?subject=${encodeURIComponent(
+                `Project enquiry — ${service || "VMAKITEC"}`
+              )}`}
+              className={`rounded-[4px] border px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.05em] transition-colors ${
+                dark
+                  ? "border-inverse/40 text-inverse hover:border-lime hover:text-lime"
+                  : "border-divider-light text-ink hover:border-forest hover:text-forest"
+              }`}
+            >
+              Email VMAKITEC ↗
+            </a>
+          </div>
         </div>
       )}
 

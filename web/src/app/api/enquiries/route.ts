@@ -2,7 +2,14 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { contactEnquirySchema } from "@/lib/validation";
 import { isDatabaseConfigured, getPool } from "@/lib/db";
-import { buildEnquiryEmail, sendEmail } from "@/lib/mailer";
+import { buildEnquiryEmails } from "@/lib/mailer";
+import { generateReference } from "@/lib/pricing";
+import {
+  checkRateLimit,
+  dispatchLeadEmails,
+  getClientIp,
+  insertMailJobs,
+} from "@/lib/mail-dispatch";
 
 export async function POST(request: Request) {
   let body: unknown;
@@ -26,42 +33,78 @@ export async function POST(request: Request) {
   const data = parsed.data;
   if (data.website) {
     // Silent discard for bots triggering the honeypot
-    return NextResponse.json({ ok: true, message: "Thank you. Your enquiry has been received." });
+    return NextResponse.json({ ok: true, message: "Thanks, we’ve received your enquiry." });
   }
 
-  const submissionHash = crypto
-    .createHash("sha256")
-    .update(`${data.email.toLowerCase()}|${data.service}|${data.description.slice(0, 120)}`)
-    .digest("hex");
-
   if (!isDatabaseConfigured()) {
+    console.error("[enquiries] Database configuration missing: DB_HOST, DB_NAME, or DB_USER is unset.");
     return NextResponse.json(
       {
-        error:
-          "Enquiry storage requires an active MySQL connection. Please configure DB_HOST, DB_NAME, and DB_USER in .env.local.",
+        error: "We couldn't submit your request right now. Please try again shortly or contact us directly.",
+        code: "SERVICE_UNAVAILABLE",
       },
       { status: 503 }
     );
   }
 
   const pool = getPool();
+  const ip = getClientIp(request);
+
+  // Bounded rate limiting by IP and email
+  const [ipLimit, emailLimit] = await Promise.all([
+    checkRateLimit(pool, `enq:ip:${ip}`, 10, 15),
+    checkRateLimit(pool, `enq:email:${data.email.toLowerCase()}`, 5, 15),
+  ]);
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many enquiries sent recently. Please wait a few minutes before trying again." },
+      { status: 429 }
+    );
+  }
+
+  const submissionHash = crypto
+    .createHash("sha256")
+    .update(`enquiry|${data.email.toLowerCase()}|${data.service}|${data.description.slice(0, 160)}`)
+    .digest("hex");
+
+  const reference = generateReference("enquiry");
+  const emails = buildEnquiryEmails({
+    reference,
+    name: data.name,
+    email: data.email,
+    phone: data.phone,
+    companyName: data.companyName || null,
+    service: data.service,
+    budget: data.budget || null,
+    description: data.description,
+  });
+
+  const conn = await pool.getConnection();
+  let leadId = 0;
+  let mailJobs = { staffJobId: 0, customerJobId: 0 };
+
   try {
-    // Duplicate submission protection within the last 10 minutes
-    const [existing] = await pool.execute(
+    await conn.beginTransaction();
+
+    // Duplicate submission suppression within the last 10 minutes
+    const [existing] = await conn.execute(
       `SELECT id FROM leads WHERE submission_hash = ? AND created_at >= (NOW() - INTERVAL 10 MINUTE) LIMIT 1`,
       [submissionHash]
     );
     if (Array.isArray(existing) && existing.length > 0) {
+      await conn.rollback();
       return NextResponse.json(
         { error: "This enquiry was already submitted recently. Please wait a few minutes before resending." },
         { status: 409 }
       );
     }
 
-    const [result] = await pool.execute(
-      `INSERT INTO leads (name, email, phone, company_name, service, budget, description, status, submission_hash, source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?, 'website')`,
+    const [result] = await conn.execute(
+      `INSERT INTO leads
+       (public_ref, request_type, name, email, phone, company_name, service, budget, description, status, submission_hash, source)
+       VALUES (?, 'enquiry', ?, ?, ?, ?, ?, ?, ?, 'new', ?, 'website')`,
       [
+        reference,
         data.name,
         data.email,
         data.phone,
@@ -73,51 +116,60 @@ export async function POST(request: Request) {
       ]
     );
 
-    const leadId = (result as { insertId: number }).insertId;
+    leadId = (result as { insertId: number }).insertId;
 
     // Notify owners and project managers inside the portal
-    const [managers] = await pool.execute(
+    const [managers] = await conn.execute(
       `SELECT id FROM user WHERE role IN ('owner', 'project_manager') AND isActive = 1`
     );
     if (Array.isArray(managers)) {
       for (const m of managers as { id: string }[]) {
-        await pool.execute(
+        await conn.execute(
           `INSERT INTO notifications (user_id, title, body, link_url, type) VALUES (?, ?, ?, ?, 'lead')`,
           [
             m.id,
             `New enquiry: ${data.service}`,
-            `${data.name} submitted a project enquiry for ${data.service}.`,
-            `/dashboard?module=leads`,
+            `${data.name} submitted enquiry ${reference} for ${data.service}.`,
+            `/dashboard?module=leads&ref=${encodeURIComponent(reference)}`,
           ]
         );
       }
     }
 
-    // Log activity
-    await pool.execute(
+    await conn.execute(
       `INSERT INTO activity_logs (actor_id, actor_role, action, entity_type, entity_id, metadata)
        VALUES (NULL, 'visitor', 'lead.created', 'lead', ?, ?)`,
-      [String(leadId), JSON.stringify({ service: data.service, source: "website" })]
+      [
+        String(leadId),
+        JSON.stringify({ reference, requestType: "enquiry", service: data.service, source: "website" }),
+      ]
     );
 
-    // Transactional email (dry-run safe in dev/test)
-    await sendEmail(buildEnquiryEmail(data)).catch((err) => {
-      console.error("[enquiries] Email dispatch error:", err);
-    });
+    mailJobs = await insertMailJobs(conn, leadId, emails.staff.to, emails.customer.to);
 
-    return NextResponse.json(
-      {
-        ok: true,
-        leadId,
-        message: "Thank you. Your project enquiry has been saved and our team has been notified.",
-      },
-      { status: 201 }
-    );
+    await conn.commit();
   } catch (err) {
-    console.error("[enquiries] Database error:", err);
+    await conn.rollback().catch(() => {});
+    console.error("[enquiries] Database error:", err instanceof Error ? err.message : "UNKNOWN_DB_ERROR");
     return NextResponse.json(
-      { error: "Unable to save your enquiry right now. Please try again later." },
+      { error: "We couldn't submit your request right now. Please try again shortly or contact us directly." },
       { status: 500 }
     );
+  } finally {
+    conn.release();
   }
+
+  // Post-commit bounded mail dispatch (never rolls back saved enquiry on SMTP error)
+  const mailStatus = await dispatchLeadEmails(pool, mailJobs, emails);
+
+  return NextResponse.json(
+    {
+      ok: true,
+      leadId,
+      reference,
+      mailStatus,
+      message: `Thanks, we’ve received your enquiry. Your reference is ${reference}.`,
+    },
+    { status: 201 }
+  );
 }

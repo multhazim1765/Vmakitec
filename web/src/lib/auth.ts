@@ -1,6 +1,10 @@
 import { betterAuth } from "better-auth";
 import { getPool } from "./db";
 
+if (process.env.NODE_ENV === "production" && !process.env.BETTER_AUTH_SECRET) {
+  console.warn("[auth] BETTER_AUTH_SECRET is not set in production.");
+}
+
 export const auth = betterAuth({
   database: getPool(),
   secret: process.env.BETTER_AUTH_SECRET || "dev-only-secret-change-in-production-32chars",
