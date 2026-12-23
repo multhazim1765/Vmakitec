@@ -28,6 +28,8 @@ import { authClient } from "@/lib/auth-client";
 import { ServicesManager } from "./admin/ServicesManager";
 import { UsersManager } from "./admin/UsersManager";
 import { PortalProjects } from "./portal/PortalProjects";
+import { ClientsManager } from "./portal/ClientsManager";
+import { TasksManager } from "./portal/TasksManager";
 
 interface DashboardUser {
   id: string;
@@ -535,14 +537,20 @@ export function DashboardShell({
             <ServicesManager initialTab={active} />
           )}
 
+          {active === "clients" && <ClientsManager />}
+
           {active === "projects" && <PortalProjects role={user.role} />}
+
+          {active === "tasks" && <TasksManager role={user.role} />}
 
           {active === "users" && <UsersManager />}
 
           {active !== "overview" &&
             active !== "leads" &&
             active !== "bookings" &&
+            active !== "clients" &&
             active !== "projects" &&
+            active !== "tasks" &&
             active !== "services" &&
             active !== "pricing" &&
             active !== "customizations" &&
