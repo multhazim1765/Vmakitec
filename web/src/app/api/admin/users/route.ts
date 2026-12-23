@@ -33,6 +33,21 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "You cannot deactivate your own account." }, { status: 400 });
   }
 
+  const pool = getPool();
+  const [targetRows] = await pool.execute(
+    "SELECT email, role FROM `user` WHERE id = ? LIMIT 1",
+    [parsed.data.id]
+  );
+  const target = Array.isArray(targetRows) ? (targetRows[0] as { email?: string; role?: string } | undefined) : undefined;
+  const isPrimaryOwner = target?.email?.toLowerCase() === "vmakitec@gmail.com";
+
+  if (isPrimaryOwner && (parsed.data.isActive === false || (parsed.data.role && parsed.data.role !== "owner"))) {
+    return NextResponse.json(
+      { error: "The primary Owner account (vmakitec@gmail.com) cannot be deactivated or downgraded." },
+      { status: 403 }
+    );
+  }
+
   const sets: string[] = [];
   const params: (string | number)[] = [];
   if (parsed.data.role !== undefined) {
@@ -48,7 +63,6 @@ export async function PATCH(request: Request) {
   }
 
   params.push(parsed.data.id);
-  const pool = getPool();
   await pool.execute(`UPDATE \`user\` SET ${sets.join(", ")} WHERE id = ?`, params);
 
   // Immediately revoke sessions when deactivating a user

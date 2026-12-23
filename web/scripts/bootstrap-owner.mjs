@@ -59,22 +59,52 @@ async function run() {
       ? { minVersion: "TLSv1.2", rejectUnauthorized: true }
       : undefined;
 
+  const database = process.env.DB_NAME || "vmakitec_v3_dev";
+  console.log(`[bootstrap-owner] Connecting to ${host}:${port}/${database} (TLS: ${ssl ? "verified" : "off"})`);
   const conn = await mysql.createConnection({
     host,
     port,
-    database: process.env.DB_NAME || "vmakitec_v3_dev",
+    database,
     user: process.env.DB_USER || "root",
     password: process.env.DB_PASSWORD || "",
     ssl,
   });
 
   try {
+    const resetPassword = process.argv.includes("--reset-password");
     const [existing] = await conn.execute(
       "SELECT id, role FROM `user` WHERE email = ? LIMIT 1",
       [email]
     );
     if (existing.length > 0) {
-      console.log(`[bootstrap-owner] Account already exists for ${email} (role=${existing[0].role}). Skipping.`);
+      if (!resetPassword) {
+        console.log(
+          `[bootstrap-owner] Account already exists for ${email} (role=${existing[0].role}). Pass --reset-password to update its password.`
+        );
+        return;
+      }
+      const userId = existing[0].id;
+      const hashed = hashPasswordScrypt(password);
+      const [acct] = await conn.execute(
+        "SELECT id FROM account WHERE userId = ? AND providerId = 'credential' LIMIT 1",
+        [userId]
+      );
+      if (acct.length > 0) {
+        await conn.execute(
+          "UPDATE account SET password = ? WHERE id = ?",
+          [hashed, acct[0].id]
+        );
+      } else {
+        await conn.execute(
+          "INSERT INTO account (id, accountId, providerId, userId, password) VALUES (?, ?, 'credential', ?, ?)",
+          [crypto.randomUUID(), userId, userId, hashed]
+        );
+      }
+      await conn.execute(
+        "UPDATE `user` SET role = 'owner', isActive = 1, emailVerified = 1 WHERE id = ?",
+        [userId]
+      );
+      console.log(`[bootstrap-owner] Password updated and owner account activated for ${email}`);
       return;
     }
 

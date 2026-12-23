@@ -232,13 +232,15 @@ export function ServicesManager({
             with no rebuild required.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowCreate((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-[4px] bg-carbon px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-lime hover:bg-forest hover:text-white"
-        >
-          <Plus className="h-3.5 w-3.5" /> New Service
-        </button>
+        {initialTab === "services" && (
+          <button
+            type="button"
+            onClick={() => setShowCreate((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-[4px] bg-carbon px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-lime hover:bg-forest hover:text-white"
+          >
+            <Plus className="h-3.5 w-3.5" /> New Service
+          </button>
+        )}
       </div>
 
       {message && (
@@ -407,7 +409,34 @@ export function ServicesManager({
                   </div>
                 </div>
 
-                {/* Packages */}
+                {/* Service Details (Services tab only) */}
+                {initialTab === "services" && (
+                  <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="rounded border border-divider bg-paper p-3.5">
+                      <p className="font-mono text-[10px] uppercase text-secondary">URL Slug</p>
+                      <p className="mt-1 font-mono text-sm text-ink">/{selected.slug}</p>
+                    </div>
+                    <div className="rounded border border-divider bg-paper p-3.5">
+                      <p className="font-mono text-[10px] uppercase text-secondary">Starting Price</p>
+                      <p className="mt-1 text-sm font-semibold text-ink">{selected.startingPrice || "Custom"}</p>
+                    </div>
+                    <div className="rounded border border-divider bg-paper p-3.5 sm:col-span-2">
+                      <p className="font-mono text-[10px] uppercase text-secondary">Notes / Disclaimers</p>
+                      <p className="mt-1 text-sm text-ink">{selected.notes || "—"}</p>
+                    </div>
+                    <div className="rounded border border-divider bg-paper p-3.5">
+                      <p className="font-mono text-[10px] uppercase text-secondary">Packages Count</p>
+                      <p className="mt-1 text-sm text-ink">{selected.packages.length} packages</p>
+                    </div>
+                    <div className="rounded border border-divider bg-paper p-3.5">
+                      <p className="font-mono text-[10px] uppercase text-secondary">Add-ons Count</p>
+                      <p className="mt-1 text-sm text-ink">{selected.addons.length} customization options</p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Packages (Pricing tab only) */}
+                {initialTab === "pricing" && (
                 <div className="mt-5">
                   <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-secondary">
                     Packages &amp; Pricing (INR)
@@ -458,9 +487,11 @@ export function ServicesManager({
                     ))}
                   </div>
                 </div>
+                )}
 
-                {/* Add-ons */}
-                <div className="mt-6 border-t border-divider pt-5">
+                {/* Add-ons (Customizations tab only) */}
+                {initialTab === "customizations" && (
+                <div className="mt-5">
                   <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-secondary">
                     Optional Customization Add-ons
                   </p>
@@ -515,6 +546,7 @@ export function ServicesManager({
                     </button>
                   </form>
                 </div>
+                )}
               </div>
             </div>
           )}

@@ -75,21 +75,28 @@ export function UsersManager() {
           <tbody className="divide-y divide-divider">
             {users.map((u) => {
               const active = Number(u.isActive) !== 0;
+              const isPrimaryOwner = u.email.toLowerCase() === "vmakitec@gmail.com";
               return (
                 <tr key={u.id}>
                   <td className="px-4 py-3 font-medium text-ink">{u.name}</td>
                   <td className="px-4 py-3 text-secondary">{u.email}</td>
                   <td className="px-4 py-3">
-                    <select
-                      value={u.role}
-                      onChange={(e) => updateUser(u.id, { role: e.target.value })}
-                      className="rounded border border-divider bg-paper px-2 py-1 text-xs"
-                    >
-                      <option value="owner">Owner</option>
-                      <option value="project_manager">Project Manager</option>
-                      <option value="employee">Employee</option>
-                      <option value="client">Client</option>
-                    </select>
+                    {isPrimaryOwner ? (
+                      <span className="inline-block rounded bg-carbon px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-lime">
+                        Owner (Locked)
+                      </span>
+                    ) : (
+                      <select
+                        value={u.role}
+                        onChange={(e) => updateUser(u.id, { role: e.target.value })}
+                        className="rounded border border-divider bg-paper px-2 py-1 text-xs"
+                      >
+                        <option value="owner">Owner</option>
+                        <option value="project_manager">Project Manager</option>
+                        <option value="employee">Employee</option>
+                        <option value="client">Client</option>
+                      </select>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <span
@@ -101,13 +108,24 @@ export function UsersManager() {
                     </span>
                   </td>
                   <td className="px-4 py-3">
-                    <button
-                      type="button"
-                      onClick={() => updateUser(u.id, { isActive: !active })}
-                      className="rounded border border-divider px-2.5 py-1 font-mono text-[10px] uppercase text-ink hover:border-ink"
-                    >
-                      {active ? "Deactivate" : "Activate"}
-                    </button>
+                    {isPrimaryOwner ? (
+                      <button
+                        type="button"
+                        disabled
+                        title="Primary owner account cannot be deactivated"
+                        className="cursor-not-allowed rounded border border-divider bg-paper px-2.5 py-1 font-mono text-[10px] uppercase text-secondary opacity-60"
+                      >
+                        Protected
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => updateUser(u.id, { isActive: !active })}
+                        className="rounded border border-divider px-2.5 py-1 font-mono text-[10px] uppercase text-ink hover:border-ink"
+                      >
+                        {active ? "Deactivate" : "Activate"}
+                      </button>
+                    )}
                   </td>
                 </tr>
               );
