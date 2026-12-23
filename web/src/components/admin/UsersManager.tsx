@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Mail, Plus, RefreshCw, XCircle } from "lucide-react";
+import { Loader2, Mail, Plus, RefreshCw, XCircle } from "lucide-react";
 
 interface UserRow {
   id: string;
@@ -24,11 +24,23 @@ interface InvitationRow {
   expires_at: string;
 }
 
+async function safeReadJson(res: Response): Promise<Record<string, unknown> | null> {
+  try {
+    const data = await res.json();
+    return data && typeof data === "object" && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function UsersManager() {
   const [tab, setTab] = useState<"users" | "invitations">("users");
   const [users, setUsers] = useState<UserRow[]>([]);
   const [invitations, setInvitations] = useState<InvitationRow[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showInvite, setShowInvite] = useState(false);
@@ -43,18 +55,38 @@ export function UsersManager() {
 
   const load = async () => {
     setLoading(true);
+    setInviteError(null);
     try {
-      const [uRes, iRes] = await Promise.all([
+      const [uRes, iRes] = await Promise.allSettled([
         fetch("/api/admin/users"),
         fetch("/api/portal/invitations"),
       ]);
-      const uData = await uRes.json();
-      const iData = await iRes.json();
-      if (!uRes.ok) throw new Error(uData.error || "Unable to load users");
-      setUsers(uData.users || []);
-      setInvitations(iData.invitations || []);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load users.");
+
+      if (uRes.status === "fulfilled") {
+        const uData = await safeReadJson(uRes.value);
+        if (uRes.value.ok && Array.isArray(uData?.users)) {
+          setUsers(uData.users as UserRow[]);
+        } else {
+          setError(typeof uData?.error === "string" ? uData.error : "Unable to load users.");
+        }
+      } else {
+        setError("Network error while loading users.");
+      }
+
+      if (iRes.status === "fulfilled") {
+        const iData = await safeReadJson(iRes.value);
+        if (iRes.value.ok && Array.isArray(iData?.invitations)) {
+          setInvitations(iData.invitations as InvitationRow[]);
+        } else {
+          setInviteError(
+            typeof iData?.error === "string"
+              ? iData.error
+              : "Unable to load invitations. Ensure migration 004 is applied."
+          );
+        }
+      } else {
+        setInviteError("Network error while loading invitations.");
+      }
     } finally {
       setLoading(false);
     }
@@ -66,53 +98,81 @@ export function UsersManager() {
 
   const updateUser = async (id: string, patch: { role?: string; isActive?: boolean }) => {
     setError(null);
-    const res = await fetch("/api/admin/users", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, ...patch }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data.error || "Unable to update user.");
-      return;
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, ...patch }),
+      });
+      const data = await safeReadJson(res);
+      if (!res.ok) {
+        setError(typeof data?.error === "string" ? data.error : "Unable to update user.");
+        return;
+      }
+      load();
+    } catch {
+      setError("Network error while updating user.");
     }
-    load();
   };
 
   const handleInvite = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
+    setInviteError(null);
     setNotice(null);
+
+    if (name.trim().length < 2) {
+      setError("Please enter a valid full name.");
+      return;
+    }
+    if (!email.trim().includes("@")) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await fetch("/api/portal/invitations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name,
-          email,
+          name: name.trim(),
+          email: email.trim(),
           role,
-          companyName: companyName || undefined,
-          welcomeMessage: welcomeMessage || undefined,
+          companyName: companyName.trim() || undefined,
+          welcomeMessage: welcomeMessage.trim() || undefined,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Unable to send invitation.");
+      const data = await safeReadJson(res);
+      if (!res.ok || !data?.ok) {
+        setError(
+          typeof data?.error === "string"
+            ? data.error
+            : `Unable to send invitation (HTTP ${res.status}). Please try again.`
+        );
         return;
       }
-      setNotice(
-        data.previewActivationPath
-          ? `Invitation saved (mail mode: ${data.mailStatus}). Local activation link: ${data.previewActivationPath}`
-          : `Invitation sent to ${email} (status: ${data.mailStatus}).`
-      );
+
+      const mailStatus = String(data.mailStatus || "unknown");
+      if (mailStatus === "smtp_accepted") {
+        setNotice(`Invitation sent successfully to ${email.trim()}.`);
+      } else if (mailStatus === "simulated") {
+        const preview = typeof data.previewActivationPath === "string" ? ` Local link: ${data.previewActivationPath}` : "";
+        setNotice(`Invitation saved in simulation mode (INVITATION_MAIL_DRY_RUN is not set to false).${preview}`);
+      } else {
+        setNotice(`Invitation saved, but email delivery failed (${mailStatus}). Please retry from the Invitations tab.`);
+      }
+
       setName("");
       setEmail("");
       setCompanyName("");
       setWelcomeMessage("");
       setShowInvite(false);
       setTab("invitations");
-      load();
+      await load();
+    } catch {
+      setError("Network error while sending invitation. Please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -121,28 +181,39 @@ export function UsersManager() {
   const invitationAction = async (id: number, action: "revoke" | "resend") => {
     setError(null);
     setNotice(null);
-    const res = await fetch("/api/portal/invitations", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, action }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data.error || "Action failed.");
-      return;
+    try {
+      const res = await fetch("/api/portal/invitations", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, action }),
+      });
+      const data = await safeReadJson(res);
+      if (!res.ok) {
+        setError(typeof data?.error === "string" ? data.error : "Action failed.");
+        return;
+      }
+      if (action === "revoke") {
+        setNotice("Invitation revoked.");
+      } else if (data?.mailStatus === "smtp_accepted") {
+        setNotice("Invitation resent successfully.");
+      } else if (data?.mailStatus === "simulated") {
+        const preview = typeof data.previewActivationPath === "string" ? ` Local link: ${data.previewActivationPath}` : "";
+        setNotice(`Invitation resent in simulation mode.${preview}`);
+      } else {
+        setNotice("Invitation rotated, but email delivery failed. Please retry.");
+      }
+      await load();
+    } catch {
+      setError("Network error while updating invitation.");
     }
-    setNotice(
-      action === "revoke"
-        ? "Invitation revoked."
-        : data.previewActivationPath
-          ? `Invitation resent (simulated). Link: ${data.previewActivationPath}`
-          : "Invitation resent."
-    );
-    load();
   };
 
   if (loading) {
-    return <div className="border border-divider bg-white p-8 text-sm text-secondary">Loading users &amp; invitations...</div>;
+    return (
+      <div className="flex items-center gap-2 border border-divider bg-white p-8 text-sm text-secondary">
+        <Loader2 className="h-4 w-4 animate-spin" /> Loading users &amp; invitations...
+      </div>
+    );
   }
 
   return (
@@ -167,10 +238,21 @@ export function UsersManager() {
           >
             Invitations ({invitations.filter((i) => i.lifecycle === "pending").length} pending)
           </button>
+          <button
+            type="button"
+            onClick={load}
+            title="Refresh"
+            className="rounded-[4px] border border-divider p-1.5 text-secondary hover:text-ink"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
         </div>
         <button
           type="button"
-          onClick={() => setShowInvite((v) => !v)}
+          onClick={() => {
+            setError(null);
+            setShowInvite((v) => !v);
+          }}
           className="inline-flex items-center gap-1.5 rounded-[4px] bg-lime px-3.5 py-2 font-mono text-[11px] font-semibold uppercase text-carbon hover:bg-carbon hover:text-lime"
         >
           <Plus className="h-3.5 w-3.5" /> Invite User
@@ -187,25 +269,37 @@ export function UsersManager() {
           {error}
         </div>
       )}
+      {inviteError && tab === "invitations" && (
+        <div role="alert" className="border border-orange-accessible bg-white p-3 text-xs text-orange-accessible">
+          {inviteError}
+        </div>
+      )}
 
       {showInvite && (
         <form onSubmit={handleInvite} className="grid grid-cols-1 gap-4 border border-divider bg-white p-5 sm:grid-cols-2">
           <h3 className="sm:col-span-2 flex items-center gap-2 font-medium text-ink">
             <Mail className="h-4 w-4 text-forest" /> Invite Team Member or Client
           </h3>
-          <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" className="rounded border border-divider bg-paper px-3 py-2 text-sm" />
-          <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@company.com" className="rounded border border-divider bg-paper px-3 py-2 text-sm" />
-          <select value={role} onChange={(e) => setRole(e.target.value as "project_manager" | "employee" | "client")} className="rounded border border-divider bg-paper px-3 py-2 text-sm">
+          <input required disabled={submitting} value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" className="rounded border border-divider bg-paper px-3 py-2 text-sm disabled:opacity-60" />
+          <input required disabled={submitting} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@company.com" className="rounded border border-divider bg-paper px-3 py-2 text-sm disabled:opacity-60" />
+          <select disabled={submitting} value={role} onChange={(e) => setRole(e.target.value as "project_manager" | "employee" | "client")} className="rounded border border-divider bg-paper px-3 py-2 text-sm disabled:opacity-60">
             <option value="project_manager">Project Manager</option>
             <option value="employee">Employee</option>
             <option value="client">Client</option>
           </select>
-          <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Company name (optional)" className="rounded border border-divider bg-paper px-3 py-2 text-sm" />
-          <textarea rows={2} value={welcomeMessage} onChange={(e) => setWelcomeMessage(e.target.value)} placeholder="Optional welcome note" className="sm:col-span-2 rounded border border-divider bg-paper px-3 py-2 text-sm" />
+          <input disabled={submitting} value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Company name (optional)" className="rounded border border-divider bg-paper px-3 py-2 text-sm disabled:opacity-60" />
+          <textarea disabled={submitting} rows={2} value={welcomeMessage} onChange={(e) => setWelcomeMessage(e.target.value)} placeholder="Optional welcome note" className="sm:col-span-2 rounded border border-divider bg-paper px-3 py-2 text-sm disabled:opacity-60" />
           <div className="sm:col-span-2 flex justify-end gap-2">
-            <button type="button" onClick={() => setShowInvite(false)} className="rounded border border-divider px-4 py-2 text-xs">Cancel</button>
-            <button type="submit" disabled={submitting} className="rounded bg-carbon px-4 py-2 font-mono text-xs font-semibold uppercase text-lime disabled:opacity-50">
-              {submitting ? "Sending..." : "Send Invitation"}
+            <button type="button" disabled={submitting} onClick={() => setShowInvite(false)} className="rounded border border-divider px-4 py-2 text-xs disabled:opacity-50">
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex items-center gap-2 rounded bg-carbon px-4 py-2 font-mono text-xs font-semibold uppercase text-lime disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {submitting ? "Sending Invitation..." : "Send Invitation"}
             </button>
           </div>
         </form>

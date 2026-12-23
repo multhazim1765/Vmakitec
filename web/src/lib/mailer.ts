@@ -3,7 +3,7 @@ import { formatInr, type ServerBookingCalculation } from "./pricing";
 
 export interface EmailPayload {
   to: string;
-  contactKind?: "staff" | "receipt";
+  contactKind?: "staff" | "receipt" | "invitation";
   replyTo?: string;
   subject: string;
   text: string;
@@ -59,10 +59,14 @@ export function getAdminEmail(): string {
  * - Fixed verified sender only; visitor input is NEVER placed in From.
  */
 export async function sendEmail(payload: EmailPayload): Promise<SendResult> {
-  const dryRun = payload.contactKind
-    ? process.env.CONTACT_MAIL_DRY_RUN !== "false" ||
-      Boolean(process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production")
-    : process.env.MAIL_DRY_RUN !== "false";
+  const dryRun =
+    payload.contactKind === "invitation"
+      ? process.env.INVITATION_MAIL_DRY_RUN !== "false" ||
+        Boolean(process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production")
+      : payload.contactKind
+        ? process.env.CONTACT_MAIL_DRY_RUN !== "false" ||
+          Boolean(process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production")
+        : process.env.MAIL_DRY_RUN !== "false";
 
   if (dryRun) {
     return { status: "simulated", messageId: `sim_${Date.now()}` };

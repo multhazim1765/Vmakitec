@@ -149,11 +149,18 @@ async function run() {
       console.log(`[migrate] Applying: ${f}...`);
       const statements = splitStatements(content);
       for (const stmt of statements) {
-        // TiDB must see public_ref and preferred_consultation_at before AFTER references them.
-        const steps = isTidbCloud && /^ALTER TABLE leads\s+ADD COLUMN/i.test(stmt)
-          ? stmt.replace(/^ALTER TABLE leads\s+/i, "").split(/,\s*(?=ADD COLUMN)/i)
-              .map(part => "ALTER TABLE leads " + part)
-          : [stmt];
+        // TiDB Cloud requires separate ALTER TABLE statements when adding multiple columns in order
+        const steps =
+          isTidbCloud && /^ALTER TABLE\s+[`\w]+\s+ADD COLUMN/i.test(stmt)
+            ? (() => {
+                const match = stmt.match(/^(ALTER TABLE\s+[`\w]+)\s+([\s\S]+)$/i);
+                if (!match) return [stmt];
+                const prefix = match[1];
+                return match[2]
+                  .split(/,\s*(?=ADD COLUMN)/i)
+                  .map((part) => `${prefix} ${part.trim()}`);
+              })()
+            : [stmt];
         for (const step of steps) {
           await conn.query(step);
         }

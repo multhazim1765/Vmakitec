@@ -95,8 +95,9 @@ export async function sendInvitationEmail(params: {
     .filter(Boolean)
     .join("\n");
 
-  // No staff CC on private invitations; respects MAIL_DRY_RUN automatically inside sendEmail
+  // Explicit invitation kind: uses INVITATION_MAIL_DRY_RUN, From: noreply@vmakitec.tech, zero staff CC
   return sendEmail({
+    contactKind: "invitation",
     to: params.recipientEmail,
     subject: "You're invited to the VMAKITEC Portal",
     text,
