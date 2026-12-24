@@ -49,6 +49,16 @@ export function UsersManager() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"project_manager" | "employee" | "client">("employee");
+  const [clientId, setClientId] = useState("");
+  const [clients, setClients] = useState<{id:number; company_name:string; email:string; status:string}[]>([]);
+  useEffect(() => {
+    if (!showInvite || role !== "client") return;
+    fetch("/api/portal/clients").then(async r => {
+      if (!r.ok) throw new Error();
+      const data = await r.json();
+      setClients(data.clients);
+    }).catch(() => setError("Could not load existing clients. Refresh before inviting."));
+  }, [role, showInvite]);
   const [companyName, setCompanyName] = useState("");
   const [welcomeMessage, setWelcomeMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -140,6 +150,7 @@ export function UsersManager() {
           name: name.trim(),
           email: email.trim(),
           role,
+          clientId: role === "client" && clientId ? Number(clientId) : undefined,
           companyName: companyName.trim() || undefined,
           welcomeMessage: welcomeMessage.trim() || undefined,
         }),
@@ -166,6 +177,7 @@ export function UsersManager() {
 
       setName("");
       setEmail("");
+      setClientId("");
       setCompanyName("");
       setWelcomeMessage("");
       setShowInvite(false);
@@ -282,11 +294,26 @@ export function UsersManager() {
           </h3>
           <input required disabled={submitting} value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" className="rounded border border-divider bg-paper px-3 py-2 text-sm disabled:opacity-60" />
           <input required disabled={submitting} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@company.com" className="rounded border border-divider bg-paper px-3 py-2 text-sm disabled:opacity-60" />
-          <select disabled={submitting} value={role} onChange={(e) => setRole(e.target.value as "project_manager" | "employee" | "client")} className="rounded border border-divider bg-paper px-3 py-2 text-sm disabled:opacity-60">
+          <select disabled={submitting} value={role} onChange={(e) => { setClientId(""); setRole(e.target.value as "project_manager" | "employee" | "client"); }} className="rounded border border-divider bg-paper px-3 py-2 text-sm disabled:opacity-60">
             <option value="project_manager">Project Manager</option>
             <option value="employee">Employee</option>
             <option value="client">Client</option>
           </select>
+          {role === "client" && (
+            <label className="grid gap-1 text-xs sm:col-span-2">Link client portal to
+              <select className="rounded border border-divider bg-paper p-3 text-sm" value={clientId} disabled={submitting}
+                onChange={e => {
+                  setClientId(e.target.value);
+                  const record = clients.find(c => String(c.id) === e.target.value);
+                  setEmail(record?.email || "");
+                  setCompanyName(record?.company_name || "");
+                }}>
+                <option value="">New client record on activation</option>
+                {clients.filter(c => c.status === "active").map(c =>
+                  <option key={c.id} value={c.id}>{c.company_name} · {c.email}</option>)}
+              </select>
+            </label>
+          )}
           <input disabled={submitting} value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Company name (optional)" className="rounded border border-divider bg-paper px-3 py-2 text-sm disabled:opacity-60" />
           <textarea disabled={submitting} rows={2} value={welcomeMessage} onChange={(e) => setWelcomeMessage(e.target.value)} placeholder="Optional welcome note" className="sm:col-span-2 rounded border border-divider bg-paper px-3 py-2 text-sm disabled:opacity-60" />
           <div className="sm:col-span-2 flex justify-end gap-2">

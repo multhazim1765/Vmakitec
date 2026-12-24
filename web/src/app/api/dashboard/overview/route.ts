@@ -1,3 +1,4 @@
+import { projectScope, clientScope } from "@/lib/project-scope";
 import { NextResponse } from "next/server";
 import { requireApiRole } from "@/lib/auth-guard";
 import { isDatabaseConfigured, query } from "@/lib/db";
@@ -42,17 +43,28 @@ export async function GET() {
       });
     }
 
-    const [leads] = await query<{ c: number }>("SELECT COUNT(*) AS c FROM leads");
-    const [clients] = await query<{ c: number }>("SELECT COUNT(*) AS c FROM clients");
-    const [projects] = await query<{ c: number }>("SELECT COUNT(*) AS c FROM internal_projects");
-    const [tasks] = await query<{ c: number }>(
-      user.role === "employee"
-        ? "SELECT COUNT(*) AS c FROM tasks WHERE assigned_to = ?"
-        : "SELECT COUNT(*) AS c FROM tasks",
-      user.role === "employee" ? [user.id] : []
+    const scope = projectScope(user);
+    const customer = clientScope(user);
+    const [projects] = await query<{c:number}>(
+      `SELECT COUNT(*) AS c FROM internal_projects p WHERE ${scope.sql}`, scope.args
     );
-    const [pendingUpdates] = await query<{ c: number }>(
-      "SELECT COUNT(*) AS c FROM daily_updates WHERE approval_status = 'pending'"
+    const [tasks] = await query<{c:number}>(
+      `SELECT COUNT(*) AS c FROM tasks t JOIN internal_projects p ON p.id=t.project_id
+       WHERE ${scope.sql} ${user.role === "employee" ? "AND t.assigned_to = ?" : ""}`,
+      user.role === "employee" ? [...scope.args, user.id] : scope.args
+    );
+    const [pendingUpdates] = await query<{c:number}>(
+      `SELECT COUNT(*) AS c FROM daily_updates du JOIN internal_projects p ON p.id = du.project_id
+       WHERE du.approval_status = 'pending' AND ${scope.sql}`, scope.args
+    );
+    if (user.role === "employee") {
+      return NextResponse.json({role:user.role, metrics:{
+        projects:Number(projects.c), tasks:Number(tasks.c), pendingUpdates:Number(pendingUpdates.c)
+      }});
+    }
+    const [leads] = await query<{ c: number }>("SELECT COUNT(*) AS c FROM leads");
+    const [clients] = await query<{c:number}>(
+      `SELECT COUNT(*) AS c FROM clients c WHERE ${customer.sql}`, customer.args
     );
     const [pendingTestimonials] = await query<{ c: number }>(
       "SELECT COUNT(*) AS c FROM testimonials WHERE is_approved = 0"

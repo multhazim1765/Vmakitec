@@ -1,3 +1,4 @@
+import { projectScope, canAccessProject } from "@/lib/project-scope";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { RowDataPacket } from "mysql2/promise";
@@ -16,25 +17,13 @@ export async function GET() {
   if (response || !user) return response!;
 
   const pool = getPool();
-  let rows: RowDataPacket[];
-  if (user.role === "client") {
-    if (!user.clientId) return NextResponse.json({ revisions: [] });
-    [rows] = await pool.query<RowDataPacket[]>(
-      `SELECT r.*, p.name AS project_name
-       FROM project_revisions r
-       INNER JOIN internal_projects p ON p.id = r.project_id
-       WHERE p.client_id = ?
-       ORDER BY r.created_at DESC`,
-      [user.clientId]
-    );
-  } else {
-    [rows] = await pool.query<RowDataPacket[]>(
-      `SELECT r.*, p.name AS project_name
-       FROM project_revisions r
-       INNER JOIN internal_projects p ON p.id = r.project_id
-       ORDER BY r.created_at DESC LIMIT 100`
-    );
-  }
+  const scope = projectScope(user);
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT r.id, r.revision_ref, r.project_id, r.title, r.description, r.status, p.name AS project_name
+     FROM project_revisions r INNER JOIN internal_projects p ON p.id = r.project_id
+     WHERE ${scope.sql}
+     ORDER BY r.created_at DESC LIMIT 100`, scope.args
+  );
   return NextResponse.json({ revisions: rows });
 }
 
@@ -48,6 +37,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Please provide revision title and details." }, { status: 422 });
   }
 
+  if (!(await canAccessProject(user, parsed.data.projectId))) {
+    return NextResponse.json({ error: "Project unavailable." }, { status: 403 });
+  }
   const ref = generateDisplayRef("REV");
   const pool = getPool();
   const [ins] = await pool.execute(
@@ -63,7 +55,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const { user, response } = await requireApiRole(["owner", "project_manager", "employee"]);
+  const { user, response } = await requireApiRole(["owner", "project_manager"]);
   if (response || !user) return response!;
 
   const body = await request.json().catch(() => null);
@@ -82,6 +74,12 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Valid id and status required." }, { status: 400 });
   }
 
+  const scope = projectScope(user);
+  const [matchingRows] = await getPool().execute<RowDataPacket[]>(
+    `SELECT x.id FROM project_revisions x JOIN internal_projects p ON p.id = x.project_id
+     WHERE x.id = ? AND ${scope.sql}`, [id, ...scope.args]
+  );
+  if (!matchingRows.length) return NextResponse.json({ error: "Access denied." }, { status: 403 });
   await getPool().execute("UPDATE project_revisions SET status = ? WHERE id = ?", [status, id]);
   return NextResponse.json({ ok: true });
 }

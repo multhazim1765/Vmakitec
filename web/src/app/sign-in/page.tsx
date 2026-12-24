@@ -8,6 +8,7 @@ import { authClient } from "@/lib/auth-client";
 
 export default function SignInPage() {
   const router = useRouter();
+  const previewOnly = process.env.NEXT_PUBLIC_PORTAL_PREVIEW_ONLY === "1";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -16,7 +17,7 @@ export default function SignInPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (loading || previewOnly) return;
     setError(null);
     setLoading(true);
     try {
@@ -66,6 +67,11 @@ export default function SignInPage() {
           Access the VMAKITEC workspace for owners, managers, employees, and invited clients.
         </p>
 
+        {previewOnly && (
+          <p role="status" className="mt-6 rounded border border-divider bg-white p-4 text-sm text-ink">
+            Preview only. Sign-in is disabled because this build has no test database. Use your local test environment to check dashboard roles.
+          </p>
+        )}
         <form onSubmit={handleSubmit} className="mt-10 space-y-6">
           {error && (
             <div role="alert" className="border border-orange-accessible p-3.5 text-sm text-orange-accessible">
@@ -80,7 +86,7 @@ export default function SignInPage() {
             >
               Email Address
             </label>
-            <input
+            <input disabled={previewOnly}
               id="signin-email"
               type="email"
               required
@@ -108,7 +114,7 @@ export default function SignInPage() {
               </Link>
             </div>
             <div className="relative mt-1">
-              <input
+              <input disabled={previewOnly}
                 id="signin-password"
                 type={showPassword ? "text" : "password"}
                 required
@@ -129,7 +135,7 @@ export default function SignInPage() {
             </div>
           </div>
 
-          <button type="submit" disabled={loading} className="btn-lime w-full disabled:opacity-60">
+          <button type="submit" disabled={loading || previewOnly} className="btn-lime w-full disabled:opacity-60">
             {loading ? "Signing in..." : "Sign in"}
           </button>
         </form>

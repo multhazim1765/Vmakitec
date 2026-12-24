@@ -90,6 +90,7 @@ export function PortalProjects({ role }: { role: string }) {
         reqs.push(fetch("/api/portal/clients"), fetch("/api/portal/team"));
       }
       const res = await Promise.all(reqs);
+      if (res.some(r => !r.ok)) throw new Error("Project data unavailable");
       const pData = await res[0].json();
       const pvData = await res[1].json();
       const rData = await res[2].json();
@@ -98,17 +99,20 @@ export function PortalProjects({ role }: { role: string }) {
       setPreviews(pvData.previews || []);
       setRevisions(rData.revisions || []);
       if (pList.length) {
-        if (!revProjectId) setRevProjectId(String(pList[0].id));
-        if (!pvProjectId) setPvProjectId(String(pList[0].id));
+        setRevProjectId(prev => prev || String(pList[0].id));
+        setPvProjectId(prev => prev || String(pList[0].id));
       }
       if (canManage && res[3] && res[4]) {
         const cData = await res[3].json();
         const tData = await res[4].json();
-        setClients(cData.clients || []);
+        const activeClients = (cData.clients || []).filter((c: {status: string}) => c.status === "active");
+        setClients(activeClients);
         setManagers(tData.managers || []);
-        if (cData.clients?.length && !pClientId) setPClientId(String(cData.clients[0].id));
-        if (tData.managers?.length && !pManagerId) setPManagerId(String(tData.managers[0].id));
+        setPClientId(prev => prev || String(activeClients[0]?.id ?? ""));
+        setPManagerId(prev => prev || String(tData.managers?.[0]?.id ?? ""));
       }
+    } catch {
+      setError("Could not refresh project data. Please retry.");
     } finally {
       if (!silent) setLoading(false);
     }
@@ -122,6 +126,7 @@ export function PortalProjects({ role }: { role: string }) {
 
   const handleCreateProject = async (e: FormEvent) => {
     e.preventDefault();
+    setNotice(null);
     setError(null);
     const res = await fetch("/api/portal/projects", {
       method: "POST",
@@ -134,9 +139,10 @@ export function PortalProjects({ role }: { role: string }) {
         dueDate: pDue || undefined,
         clientSummary: pSummary || undefined,
       }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
+    }).catch(() => null);
+    if (!res) return setError("Connection interrupted. Refresh to confirm before retrying.");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
       setError(data.error || "Unable to create project.");
       return;
     }
@@ -149,16 +155,20 @@ export function PortalProjects({ role }: { role: string }) {
   };
 
   const updateProjectStatus = async (id: number, status: string) => {
-    await fetch("/api/portal/projects", {
+    setNotice(null);
+    setError(null);
+    const res = await fetch("/api/portal/projects", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, status }),
-    });
+    }).catch(() => null);
+    if (!res?.ok) return setError("Unable to change project status.");
     load(true);
   };
 
   const submitPreview = async (e: FormEvent) => {
     e.preventDefault();
+    setNotice(null);
     setError(null);
     const res = await fetch("/api/portal/previews", {
       method: "POST",
@@ -169,9 +179,10 @@ export function PortalProjects({ role }: { role: string }) {
         version: pvVersion,
         previewUrl: pvUrl,
       }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
+    }).catch(() => null);
+    if (!res) return setError("Connection interrupted. Refresh to confirm before retrying.");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
       setError(data.error || "Unable to submit preview.");
       return;
     }
@@ -183,12 +194,16 @@ export function PortalProjects({ role }: { role: string }) {
 
   const submitRevision = async (e: FormEvent) => {
     e.preventDefault();
+    setNotice(null);
+    setError(null);
     const res = await fetch("/api/portal/revisions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ projectId: Number(revProjectId), title: revTitle, description: revDesc }),
-    });
-    const data = await res.json();
+    }).catch(() => null);
+    if (!res) return setError("Connection interrupted. Refresh to confirm before retrying.");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) return setError(data.error || "Unable to submit revision.");
     if (res.ok) {
       setNotice(`Revision request submitted (${data.revisionRef}).`);
       setRevTitle("");
@@ -198,11 +213,14 @@ export function PortalProjects({ role }: { role: string }) {
   };
 
   const approvePreview = async (id: number) => {
-    await fetch("/api/portal/previews", {
+    setNotice(null);
+    setError(null);
+    const res = await fetch("/api/portal/previews", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, approvalStatus: "approved", isClientVisible: true }),
-    });
+    }).catch(() => null);
+    if (!res?.ok) return setError("Unable to publish this preview.");
     setNotice("Preview approved and published to client portal.");
     load(true);
   };

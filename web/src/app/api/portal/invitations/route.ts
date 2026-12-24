@@ -1,3 +1,4 @@
+import { canAccessProject } from "@/lib/project-scope";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { RowDataPacket } from "mysql2/promise";
@@ -126,6 +127,29 @@ export async function POST(request: Request) {
     conn = await pool.getConnection();
     await conn.beginTransaction();
 
+    if (user.role === "project_manager" && (d.clientId || (d.reportingManagerId && d.reportingManagerId !== user.id))) {
+      await conn.rollback();
+      return NextResponse.json({error: "Only the owner can link existing accounts."}, {status:403});
+    }
+    for (const id of d.projectIds) {
+      if (!(await canAccessProject(user, id, conn))) {
+        await conn.rollback();
+        return NextResponse.json({error: "Project unavailable."}, {status:403});
+      }
+    }
+    if (d.role === "client" || d.clientId) {
+      const [matches] = await conn.execute<RowDataPacket[]>(
+        "SELECT id, status FROM clients WHERE LOWER(email) = ?", [email]
+      );
+      if (d.role !== "client" || (d.clientId && !matches.some(c => Number(c.id) === d.clientId && c.status === "active"))) {
+        await conn.rollback();
+        return NextResponse.json({error:"Choose an active client with this contact email."}, {status:422});
+      }
+      if (!d.clientId && matches.length) {
+        await conn.rollback();
+        return NextResponse.json({error:"Ask the owner to select the existing client record."}, {status:409});
+      }
+    }
     const [existingUsers] = await conn.execute<RowDataPacket[]>(
       "SELECT id FROM `user` WHERE email = ? LIMIT 1",
       [email]

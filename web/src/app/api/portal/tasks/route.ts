@@ -1,3 +1,6 @@
+import { projectScope, validAssignee } from "@/lib/project-scope";
+import type { PoolConnection } from "mysql2/promise";
+import type { SessionUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { RowDataPacket } from "mysql2/promise";
@@ -8,9 +11,9 @@ const createTaskSchema = z.object({
   projectId: z.number().int().positive(),
   title: z.string().trim().min(2).max(191),
   description: z.string().trim().max(2000).optional(),
-  assignedTo: z.string().trim().max(64).nullable().optional(),
+  assignedTo: z.string().trim().min(1).max(64).nullable().optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]).default("medium"),
-  status: z.enum(["todo", "in_progress", "review", "done"]).default("todo"),
+  status: z.literal("todo").default("todo"),
   dueDate: z.string().trim().max(20).nullable().optional(),
 });
 
@@ -18,14 +21,13 @@ const patchTaskSchema = z.object({
   id: z.number().int().positive(),
   title: z.string().trim().min(2).max(191).optional(),
   description: z.string().trim().max(2000).nullable().optional(),
-  assignedTo: z.string().trim().max(64).nullable().optional(),
+  assignedTo: z.string().trim().min(1).max(64).nullable().optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
   status: z.enum(["todo", "in_progress", "review", "done"]).optional(),
   dueDate: z.string().trim().max(20).nullable().optional(),
 });
 
-async function recalculateProjectProgress(projectId: number) {
-  const pool = getPool();
+async function recalculateProjectProgress(pool: PoolConnection, projectId: number) {
   const [rows] = await pool.query<RowDataPacket[]>(
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done_cnt
@@ -54,7 +56,9 @@ export async function GET(request: Request) {
 
   try {
     const conditions: string[] = [];
-    const params: (string | number)[] = [];
+    const scope = projectScope(user);
+    conditions.push(scope.sql);
+    const params = [...scope.args];
 
     if (user.role === "employee") {
       conditions.push("t.assigned_to = ?");
@@ -83,128 +87,126 @@ export async function GET(request: Request) {
   }
 }
 
+function problem(error: string, status = 403) {
+  return NextResponse.json({ error }, { status });
+}
+
+// Serialize changes to one project's tasks and recompute progress in the same transaction.
+async function changeTask(
+  user: SessionUser,
+  projectId: number,
+  work: (db: PoolConnection) => Promise<Response>
+) {
+  const db = await getPool().getConnection();
+  try {
+    await db.beginTransaction();
+    const scope = projectScope(user);
+    const [project] = await db.execute<RowDataPacket[]>(
+      `SELECT p.id FROM internal_projects p WHERE p.id = ? AND ${scope.sql} FOR UPDATE`,
+      [projectId, ...scope.args]
+    );
+    const result = project.length ? await work(db) : problem("Project unavailable.");
+    if (result.ok) {
+      await recalculateProjectProgress(db, projectId);
+      await db.commit();
+    } else {
+      await db.rollback();
+    }
+    return result;
+  } catch (err) {
+    await db.rollback();
+    console.error("[tasks]", (err as { code?: string }).code || "DB_ERROR");
+    return problem("Unable to save the task. Refresh and try again.", 500);
+  } finally {
+    db.release();
+  }
+}
+
+async function notifyAssignee(db: PoolConnection, id: string, title: string, actor: SessionUser) {
+  await db.execute(
+    `INSERT INTO notifications (user_id, title, body, link_url, type)
+     VALUES (?, ?, ?, '/dashboard?module=tasks', 'task')`,
+    [id, "Task assigned", actor.name + " assigned you " + title]
+  );
+}
+
 export async function POST(request: Request) {
   const { user, response } = await requireApiRole(["owner", "project_manager"]);
   if (response || !user) return response!;
-
-  const body = await request.json().catch(() => null);
-  const parsed = createTaskSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid task details." }, { status: 422 });
-  }
+  const parsed = createTaskSchema.strict().safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return problem("Invalid task details. New tasks start in To Do.", 422);
   const d = parsed.data;
-  const pool = getPool();
-
-  try {
-    const [ins] = await pool.execute(
-      `INSERT INTO tasks (project_id, title, description, assigned_to, priority, status, due_date, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        d.projectId,
-        d.title,
-        d.description || null,
-        d.assignedTo || null,
-        d.priority,
-        d.status,
-        d.dueDate || null,
-        user.id,
-      ]
-    );
-    const id = (ins as { insertId: number }).insertId;
-
-    if (d.assignedTo) {
-      await pool.execute(
-        `INSERT INTO notifications (user_id, title, body, link_url, type)
-         VALUES (?, ?, ?, '/dashboard?module=tasks', 'task')`,
-        [d.assignedTo, `New task assigned: ${d.title}`, `${user.name} assigned you a ${d.priority} priority task.`]
-      );
+  return changeTask(user, d.projectId, async db => {
+    if (d.assignedTo && !(await validAssignee(db, user, d.projectId, d.assignedTo))) {
+      return problem("Select an active team member for this project.");
     }
-
-    await recalculateProjectProgress(d.projectId);
-    return NextResponse.json({ ok: true, id }, { status: 201 });
-  } catch (err) {
-    console.error("[portal/tasks:POST]", (err as { code?: string })?.code || "DB_ERROR");
-    return NextResponse.json({ error: "Unable to create task." }, { status: 500 });
-  }
+    const [ins] = await db.execute(
+      `INSERT INTO tasks (project_id, title, description, assigned_to, priority, status, due_date, created_by)
+       VALUES (?, ?, ?, ?, ?, 'todo', ?, ?)`,
+      [d.projectId, d.title, d.description || null, d.assignedTo || null, d.priority, d.dueDate || null, user.id]
+    );
+    if (d.assignedTo) await notifyAssignee(db, d.assignedTo, d.title, user);
+    return NextResponse.json({ ok: true, id: (ins as {insertId: number}).insertId }, {status: 201});
+  });
 }
 
 export async function PATCH(request: Request) {
   const { user, response } = await requireApiRole(["owner", "project_manager", "employee"]);
   if (response || !user) return response!;
-
-  const body = await request.json().catch(() => null);
-  const parsed = patchTaskSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid task update." }, { status: 422 });
-  }
+  const parsed = patchTaskSchema.strict().safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return problem("Invalid task changes.", 422);
   const d = parsed.data;
-  const pool = getPool();
-
-  const [existing] = await pool.execute<RowDataPacket[]>(
-    "SELECT id, project_id, assigned_to, title FROM tasks WHERE id = ? LIMIT 1",
-    [d.id]
-  );
-  if (!existing.length) return NextResponse.json({ error: "Task not found." }, { status: 404 });
-  const task = existing[0];
-
-  // Employees may only update their own assigned tasks and cannot mark as self-approved 'done'
-  if (user.role === "employee") {
-    if (task.assigned_to !== user.id) {
-      return NextResponse.json({ error: "Forbidden." }, { status: 403 });
-    }
-    if (d.status === "done") {
-      return NextResponse.json(
-        { error: "Employees submit tasks for Review. Managers approve completion." },
-        { status: 403 }
-      );
-    }
+  if (user.role === "employee" && (Object.keys(d).some(k => k !== "id" && k !== "status") ||
+      !["in_progress", "review"].includes(d.status || ""))) {
+    return problem("Employees can start and submit their own tasks.");
   }
-
-  const sets: string[] = [];
-  const params: (string | number | null)[] = [];
-  if (d.title !== undefined && user.role !== "employee") {
-    sets.push("title = ?");
-    params.push(d.title);
-  }
-  if (d.description !== undefined) {
-    sets.push("description = ?");
-    params.push(d.description);
-  }
-  if (d.priority !== undefined && user.role !== "employee") {
-    sets.push("priority = ?");
-    params.push(d.priority);
-  }
-  if (d.assignedTo !== undefined && user.role !== "employee") {
-    sets.push("assigned_to = ?");
-    params.push(d.assignedTo);
-  }
-  if (d.dueDate !== undefined && user.role !== "employee") {
-    sets.push("due_date = ?");
-    params.push(d.dueDate);
-  }
-  if (d.status !== undefined) {
-    sets.push("status = ?");
-    params.push(d.status);
-  }
-  if (!sets.length) return NextResponse.json({ error: "Nothing to update." }, { status: 400 });
-
-  params.push(d.id);
-  await pool.execute(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`, params);
-
-  if (d.status === "review" && user.role === "employee") {
-    // Notify managers/owners about task ready for review
-    const [mgrs] = await pool.query<RowDataPacket[]>(
-      "SELECT id FROM `user` WHERE role IN ('owner','project_manager') AND isActive = 1"
+  const [rows] = await getPool().execute<RowDataPacket[]>("SELECT project_id FROM tasks WHERE id = ?", [d.id]);
+  if (!rows.length) return problem("Task unavailable.");
+  const projectId = Number(rows[0].project_id);
+  return changeTask(user, projectId, async db => {
+    const [tasks] = await db.execute<RowDataPacket[]>(
+      "SELECT assigned_to, status, title FROM tasks WHERE id = ? AND project_id = ? FOR UPDATE",
+      [d.id, projectId]
     );
-    for (const m of mgrs) {
-      await pool.execute(
+    const t = tasks[0];
+    if (!t || (user.role === "employee" && (t.assigned_to !== user.id || t.status === "done"))) {
+      return problem("Task unavailable or already approved.");
+    }
+    if (d.status === "done" && t.status !== "review") return problem("Submit for review before approval.", 409);
+    if (user.role === "employee" && d.status === "review" && t.status !== "in_progress") {
+      return problem("Start the task before submitting for review.", 409);
+    }
+    const reassign = d.assignedTo !== undefined && d.assignedTo !== t.assigned_to;
+    if (reassign && (t.status === "done" || d.status)) return problem("Reopen the task before reassignment.", 409);
+    if (reassign && d.assignedTo && !(await validAssignee(db, user, projectId, d.assignedTo))) {
+      return problem("Select an active team member for this project.");
+    }
+    const columns = {title:"title", description:"description", priority:"priority", assignedTo:"assigned_to", dueDate:"due_date", status:"status"};
+    const sets: string[] = [];
+    const args: (string | number | null)[] = [];
+    for (const key of Object.keys(columns) as (keyof typeof columns)[]) {
+      const value = d[key];
+      if (value !== undefined) {
+        sets.push(columns[key] + " = ?");
+        args.push(value);
+      }
+    }
+    if (!sets.length) return problem("Nothing to update.", 400);
+    if (reassign) sets.push("status = 'todo'");
+    await db.execute("UPDATE tasks SET " + sets.join(", ") + " WHERE id = ?", [...args, d.id]);
+    if (reassign && d.assignedTo) await notifyAssignee(db, d.assignedTo, d.title || t.title, user);
+    if (d.status === "review" && t.status !== "review") {
+      await db.execute(
         `INSERT INTO notifications (user_id, title, body, link_url, type)
-         VALUES (?, ?, ?, '/dashboard?module=tasks', 'task_review')`,
-        [String(m.id), `Task submitted for review: ${task.title}`, `${user.name} moved "${task.title}" to Review.`]
+         SELECT u.id, 'Task ready for review', ?, '/dashboard?module=tasks', 'task_review'
+         FROM \`user\` u JOIN internal_projects p ON p.id = ?
+         WHERE u.isActive = 1 AND u.archived_at IS NULL AND u.id <> ?
+         AND (u.role = 'owner' OR (u.role = 'project_manager' AND
+          (p.manager_id = u.id OR EXISTS (SELECT 1 FROM project_members pm
+           WHERE pm.project_id = p.id AND pm.user_id = u.id AND pm.member_role = 'manager'))))`,
+        [user.name + " submitted " + t.title, projectId, user.id]
       );
     }
-  }
-
-  await recalculateProjectProgress(Number(task.project_id));
-  return NextResponse.json({ ok: true });
+    return NextResponse.json({ok:true});
+  });
 }

@@ -103,6 +103,16 @@ export async function POST(request: Request) {
 
     // Create client org automatically if inviting a client without an existing clientId
     let clientId: number | null = inv.client_id ? Number(inv.client_id) : null;
+    if (inv.role === "client" && clientId) {
+      const [linked] = await conn.execute<RowDataPacket[]>(
+        "SELECT id FROM clients WHERE id = ? AND status = 'active' AND LOWER(email) = ? FOR UPDATE",
+        [clientId, email]
+      );
+      if (!linked.length) {
+        await conn.rollback();
+        return NextResponse.json({error:"Client details changed. Request a fresh invitation."},{status:409});
+      }
+    }
     if (inv.role === "client" && !clientId) {
       const [cIns] = await conn.execute(
         `INSERT INTO clients (company_name, contact_name, email, phone, status)
