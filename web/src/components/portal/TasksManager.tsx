@@ -18,6 +18,7 @@ interface TaskRow {
 }
 
 interface OptionProject {
+  manager_id?: string;
   id: number;
   name: string;
 }
@@ -61,6 +62,7 @@ export function TasksManager({ role }: { role: string }) {
         reqs.push(fetch("/api/portal/projects"), fetch("/api/portal/team"));
       }
       const res = await Promise.all(reqs);
+      if (res.some(r => !r.ok)) throw new Error("Task data unavailable");
       const tData = await res[0].json();
       setTasks(tData.tasks || []);
       if (canManage && res[1] && res[2]) {
@@ -69,7 +71,7 @@ export function TasksManager({ role }: { role: string }) {
         const pList = pData.projects || [];
         setProjects(pList);
         setEmployees(tmData.employees || []);
-        if (pList.length && !projectId) setProjectId(String(pList[0].id));
+        setProjectId(prev => prev || String(pList[0]?.id ?? ""));
       }
     } catch {
       setError("Unable to load tasks.");
@@ -86,8 +88,8 @@ export function TasksManager({ role }: { role: string }) {
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    setError(null);
     setNotice(null);
+    setError(null);
     const res = await fetch("/api/portal/tasks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -98,9 +100,10 @@ export function TasksManager({ role }: { role: string }) {
         priority,
         dueDate: dueDate || null,
       }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
+    }).catch(() => null);
+    if (!res) return setError("Connection interrupted. Refresh to confirm before retrying.");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
       setError(data.error || "Unable to create task.");
       return;
     }
@@ -111,21 +114,59 @@ export function TasksManager({ role }: { role: string }) {
     load(true);
   };
 
-  const moveTask = async (id: number, status: TaskRow["status"]) => {
+  const updateTask = async (id: number, change: { status: TaskRow["status"] } | { assignedTo: string | null }) => {
+    setNotice(null);
     setError(null);
     const res = await fetch("/api/portal/tasks", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, status }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
+      body: JSON.stringify({ id, ...change }),
+    }).catch(() => null);
+    if (!res) return setError("Connection interrupted. Refresh to confirm before retrying.");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
       setError(data.error || "Unable to update task.");
       return;
     }
-    setNotice(`Task moved to ${status.replace("_", " ")}.`);
+    setNotice("status" in change ? "Task status updated." : "Assignment updated. Task returned to To Do.");
     load(true);
   };
+
+  function eligible(id: number) {
+    const manager = projects.find(p => Number(p.id) === id)?.manager_id;
+    return employees.filter(u => u.role !== "project_manager" || u.id === manager || role === "project_manager");
+  }
+
+  function assignmentControl(task: TaskRow) {
+    if (!canManage || task.status === "done") return <span className="block text-xs">{task.assignee_name || "Unassigned"}</span>;
+    const people = eligible(Number(task.project_id));
+    return (
+      <select aria-label={`Assign ${task.title}`} value={task.assigned_to || ""}
+        onChange={e => updateTask(task.id, { assignedTo: e.target.value || null })}
+        className="my-1 w-full rounded border border-divider bg-white px-2 py-1 text-xs">
+        <option value="">Unassigned</option>
+        {task.assigned_to && !people.some(u => u.id === task.assigned_to) && (
+          <option disabled value={task.assigned_to}>{task.assignee_name || "Previous assignee"}</option>
+        )}
+        {people.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+      </select>
+    );
+  }
+
+  function statusControl(task: TaskRow) {
+    if (!canManage && task.status === "done") return <span className="text-xs text-forest">Completed</span>;
+    return (
+      <select aria-label={`Status for ${task.title}`} value={task.status}
+        onChange={e => updateTask(task.id, { status: e.target.value as TaskRow["status"] })}
+        className="w-full rounded border border-divider bg-paper px-2 py-1 text-xs">
+        {(canManage || task.status === "todo") && <option value="todo">To Do</option>}
+        <option value="in_progress">{task.status === "todo" ? "Start work" : "In Progress"}</option>
+        {(canManage || task.status !== "todo") && <option value="review">{task.status === "review" ? "In Review" : "Submit for review"}</option>}
+        {canManage && (task.status === "review" || task.status === "done") &&
+          <option value="done">{task.status === "review" ? "Approve completion" : "Completed"}</option>}
+      </select>
+    );
+  }
 
   if (loading) {
     return (
@@ -162,13 +203,13 @@ export function TasksManager({ role }: { role: string }) {
       {showCreate && canManage && (
         <form onSubmit={handleCreate} className="grid grid-cols-1 gap-3 border border-divider bg-white p-5 sm:grid-cols-2">
           <h3 className="sm:col-span-2 font-medium text-ink">New Task</h3>
-          <select required value={projectId} onChange={(e) => setProjectId(e.target.value)} className="rounded border border-divider bg-paper px-3 py-2 text-sm">
+          <select required value={projectId} onChange={(e) => {setProjectId(e.target.value); setAssignedTo("");}} className="rounded border border-divider bg-paper px-3 py-2 text-sm">
             {projects.length === 0 ? <option value="">Create a project first</option> : projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
           <input required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Task title *" className="rounded border border-divider bg-paper px-3 py-2 text-sm" />
           <select value={assignedTo} onChange={(e) => setAssignedTo(e.target.value)} className="rounded border border-divider bg-paper px-3 py-2 text-sm">
             <option value="">Unassigned</option>
-            {employees.map((u) => <option key={u.id} value={u.id}>{u.name} ({u.role.replace("_", " ")})</option>)}
+            {eligible(Number(projectId)).map((u) => <option key={u.id} value={u.id}>{u.name} ({u.role.replace("_", " ")})</option>)}
           </select>
           <div className="flex gap-2">
             <select value={priority} onChange={(e) => setPriority(e.target.value as TaskRow["priority"])} className="flex-1 rounded border border-divider bg-paper px-3 py-2 text-sm">
@@ -207,17 +248,9 @@ export function TasksManager({ role }: { role: string }) {
                           <span className="rounded border border-divider px-1.5 py-0.5 font-mono text-[9px] uppercase text-secondary">{t.priority}</span>
                         </div>
                         <p className="mt-1.5 text-sm font-medium text-ink">{t.title}</p>
-                        <p className="mt-1 text-[11px] text-secondary">{t.assignee_name || "Unassigned"}{t.due_date ? ` · Due ${t.due_date.slice(0, 10)}` : ""}</p>
-                        <select
-                          value={t.status}
-                          onChange={(e) => moveTask(t.id, e.target.value as TaskRow["status"])}
-                          className="mt-2.5 w-full rounded border border-divider bg-paper px-2 py-1 text-[11px]"
-                        >
-                          <option value="todo">To Do</option>
-                          <option value="in_progress">In Progress</option>
-                          <option value="review">In Review</option>
-                          {canManage && <option value="done">Completed (Approve)</option>}
-                        </select>
+                        <p className="mt-1 text-[11px] text-secondary">{t.due_date ? `Due ${t.due_date.slice(0, 10)}` : ""}</p>
+                        {assignmentControl(t)}
+                        {statusControl(t)}
                       </div>
                     ))
                   )}
@@ -243,15 +276,10 @@ export function TasksManager({ role }: { role: string }) {
                 <tr key={t.id}>
                   <td className="px-4 py-3 font-medium text-ink">{t.title}</td>
                   <td className="px-4 py-3 text-xs text-secondary">{t.project_name}</td>
-                  <td className="px-4 py-3 text-xs text-secondary">{t.assignee_name || "Unassigned"}</td>
+                  <td className="px-4 py-3 text-xs text-secondary">{assignmentControl(t)}</td>
                   <td className="px-4 py-3 font-mono text-[10px] uppercase">{t.priority}</td>
                   <td className="px-4 py-3">
-                    <select value={t.status} onChange={(e) => moveTask(t.id, e.target.value as TaskRow["status"])} className="rounded border border-divider bg-paper px-2 py-1 text-xs">
-                      <option value="todo">To Do</option>
-                      <option value="in_progress">In Progress</option>
-                      <option value="review">In Review</option>
-                      {canManage && <option value="done">Completed</option>}
-                    </select>
+                    {statusControl(t)}
                   </td>
                 </tr>
               ))}

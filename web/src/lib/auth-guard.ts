@@ -1,12 +1,15 @@
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
-import { auth, type SessionUser } from "./auth";
-import { getPool } from "./db";
+import type { SessionUser } from "./auth";
+import { getPool, isDatabaseConfigured } from "./db";
 import { hasRole, type Role } from "./validation";
 
 export async function getServerSessionUser(): Promise<SessionUser | null> {
   try {
+    // A preview without a test DB must not initialize Better Auth or use a fallback account.
+    if (process.env.VERCEL_ENV === "preview" && !isDatabaseConfigured()) return null;
+    const { auth } = await import("./auth");
     const session = await auth.api.getSession({
       headers: await headers(),
     });
@@ -15,7 +18,7 @@ export async function getServerSessionUser(): Promise<SessionUser | null> {
 
     // Re-check live database isActive and role so deactivated accounts lose access immediately
     const [rows] = await getPool().execute<RowDataPacket[]>(
-      "SELECT role, isActive, clientId, title FROM `user` WHERE id = ? LIMIT 1",
+      "SELECT role, isActive, clientId, title FROM `user` WHERE id = ? AND archived_at IS NULL LIMIT 1",
       [user.id]
     );
     if (!rows.length) return null;

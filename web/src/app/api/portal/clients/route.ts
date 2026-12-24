@@ -1,3 +1,4 @@
+import { clientScope, projectScope } from "@/lib/project-scope";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { RowDataPacket } from "mysql2/promise";
@@ -30,14 +31,16 @@ export async function GET() {
   const { user, response } = await requireApiRole(["owner", "project_manager"]);
   if (response || !user) return response!;
 
+  const scope = clientScope(user);
+  const projects = projectScope(user);
   try {
     const [rows] = await getPool().query<RowDataPacket[]>(
       `SELECT c.*,
-              (SELECT COUNT(*) FROM internal_projects p WHERE p.client_id = c.id) AS project_count,
+              (SELECT COUNT(*) FROM internal_projects p WHERE p.client_id = c.id AND ${projects.sql}) AS project_count,
               (SELECT COUNT(*) FROM leads l WHERE l.email = c.email) AS lead_count
-       FROM clients c
+       FROM clients c WHERE ${scope.sql}
        ORDER BY c.created_at DESC
-       LIMIT 200`
+       LIMIT 200`, [...projects.args, ...scope.args]
     );
     return NextResponse.json({ clients: rows });
   } catch (err) {
@@ -74,20 +77,30 @@ export async function POST(request: Request) {
       );
     }
 
-    const [ins] = await pool.execute(
-      `INSERT INTO clients (company_name, contact_name, email, phone, industry, location, status, notes)
-       VALUES (?, ?, ?, ?, ?, ?, 'active', ?)`,
-      [d.companyName, d.contactName, email, d.phone || null, d.industry || null, d.location || null, d.notes || null]
-    );
-    const id = (ins as { insertId: number }).insertId;
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [ins] = await conn.execute(
+        `INSERT INTO clients (company_name, contact_name, email, phone, industry, location, status, notes)
+         VALUES (?, ?, ?, ?, ?, ?, 'active', ?)`,
+        [d.companyName, d.contactName, email, d.phone || null, d.industry || null, d.location || null, d.notes || null]
+      );
+      const id = (ins as { insertId: number }).insertId;
 
-    await pool.execute(
-      `INSERT INTO activity_logs (actor_id, actor_role, action, entity_type, entity_id, metadata)
-       VALUES (?, ?, 'client.created', 'client', ?, ?)`,
-      [user.id, user.role || "owner", String(id), JSON.stringify({ companyName: d.companyName })]
-    );
+      await conn.execute(
+        `INSERT INTO activity_logs (actor_id, actor_role, action, entity_type, entity_id, metadata)
+         VALUES (?, ?, 'client.created', 'client', ?, ?)`,
+        [user.id, user.role || "owner", String(id), JSON.stringify({ companyName: d.companyName })]
+      );
 
-    return NextResponse.json({ ok: true, id }, { status: 201 });
+      await conn.commit();
+      return NextResponse.json({ ok: true, id }, { status: 201 });
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
   } catch (err) {
     console.error("[portal/clients:POST]", (err as { code?: string })?.code || "DB_ERROR");
     return NextResponse.json({ error: "Unable to create client." }, { status: 500 });
@@ -104,6 +117,11 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Invalid client update payload." }, { status: 422 });
   }
   const d = parsed.data;
+  const scope = clientScope(user);
+  const [allowed] = await getPool().query<RowDataPacket[]>(
+    `SELECT c.id FROM clients c WHERE c.id = ? AND ${scope.sql}`, [d.id, ...scope.args]
+  );
+  if (!allowed.length) return NextResponse.json({ error: "Client unavailable." }, { status: 403 });
   const sets: string[] = [];
   const params: (string | number | null)[] = [];
   const map: Array<[keyof typeof d, string]> = [
