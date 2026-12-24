@@ -26,7 +26,7 @@ export function BrandLogo({ dark, onNavigate }: BrandLogoProps) {
       className="group flex shrink-0 items-center gap-3 focus-visible:outline-offset-4"
     >
       <img
-        src="/images/vmakitec-logo.jpg"
+        src="/optimized/logo-112.webp"
         alt="VMAKITEC logo"
         width={38}
         height={38}

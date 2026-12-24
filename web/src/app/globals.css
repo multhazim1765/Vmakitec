@@ -1,8 +1,5 @@
 @import "tailwindcss";
-@import "../components/vma-showcase/showcase.css";
 @import "../components/paper-process/process.css";
-@import "../components/innovation-roadmap/roadmap.css";
-@import "../components/services-pricing/pricing.css";
 
 :root {
   --paper: #F8F8F3;
@@ -20,8 +17,8 @@
   --divider-light: #D9DDD5;
   --divider-dark: #303630;
 
-  --font-manrope: "Manrope";
-  --font-ibm-plex-mono: "IBM Plex Mono";
+  --font-manrope: var(--vm-manrope);
+  --font-ibm-plex-mono: var(--vm-mono);
   --font-sans: var(--font-manrope), "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 

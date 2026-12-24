@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { coverImageProps } from "@/lib/cover-images";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SectionTransition } from "@/components/SectionTransition";
@@ -121,7 +122,7 @@ export default async function CaseStudyPage({
               <figure className="mt-12 md:mt-16">
                 <div className="overflow-hidden rounded-[8px] border border-divider-dark bg-graphite">
                   <img
-                    src={project.coverImage}
+                    {...coverImageProps(project.coverImage, "(min-width: 1600px) 1440px, 90vw")}
                     alt={`${project.title} full preview`}
                     className="aspect-[16/9] w-full object-cover"
                   />
@@ -311,7 +312,7 @@ export default async function CaseStudyPage({
                 >
                   {item.coverImage && (
                     <img
-                      src={item.coverImage}
+                      {...coverImageProps(item.coverImage, "(min-width: 768px) 45vw, 90vw")}
                       alt={item.title}
                       loading="lazy"
                       className="aspect-[16/9] w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"

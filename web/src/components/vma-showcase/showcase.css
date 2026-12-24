@@ -1,4 +1,6 @@
-.vm5-host{width:100%;min-width:0;container-type:inline-size}
+.vm5-host{position:relative;width:100%;min-width:0;container-type:inline-size}
+.vm5-poster{position:absolute;inset:0 auto auto 0;width:100%;height:auto;aspect-ratio:1.39;object-fit:contain;pointer-events:none;filter:drop-shadow(0 12px 10px rgb(33 41 19 / 10%))}
+.vm5-poster[hidden]{display:none}
 .vm5-host>div:empty{aspect-ratio:1.39;margin-bottom:120px}
 .vm5{--v-ink:#111612;--v-lime:#b5ef44;--v-line:#d7dbd2;display:block;width:100%;color:var(--v-ink);font:inherit;line-height:1.35;text-align:left;isolation:isolate}
 .vm5 *{box-sizing:border-box}

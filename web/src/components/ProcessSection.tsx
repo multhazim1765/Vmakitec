@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from "react";
 import { PROCESS_STEPS } from "@/lib/site-data";
-import { bindPaper } from "./paper-process/scroll.mjs";
 
 const MAPPED_STEPS = PROCESS_STEPS.map((step, index) => ({
   title: step.title,
@@ -26,12 +25,24 @@ export function ProcessSection() {
       const h = header ? Math.round(header.getBoundingClientRect().height) : 66;
       el.style.setProperty("--vmk-offset", `${h}px`);
     };
-    updateOffset();
-    window.addEventListener("resize", updateOffset, { passive: true });
-    const cleanup = bindPaper(el);
+    let disposed = false;
+    let cleanup: (() => void) | undefined;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      void import("./paper-process/scroll.mjs").then(({ bindPaper }) => {
+        if (disposed) return;
+        updateOffset();
+        window.addEventListener("resize", updateOffset, { passive: true });
+        cleanup = bindPaper(el);
+      });
+    }, { rootMargin: "800px 0px" });
+    observer.observe(el);
     return () => {
+      disposed = true;
+      observer.disconnect();
       window.removeEventListener("resize", updateOffset);
-      cleanup();
+      cleanup?.();
     };
   }, []);
 

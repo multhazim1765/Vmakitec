@@ -1,3 +1,4 @@
+import "@/components/innovation-roadmap/roadmap.css";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteHeader } from "@/components/SiteHeader";

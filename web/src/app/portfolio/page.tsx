@@ -3,17 +3,15 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SectionTransition } from "@/components/SectionTransition";
 import { SelectedWorkSection } from "@/components/SelectedWorkSection";
-import { getPublicProjects } from "@/lib/queries";
+import { getProjectCards } from "@/lib/queries";
 
 export const metadata: Metadata = {
   title: "Portfolio & Selected Work",
   description: "Explore websites, digital platforms, and interactive 3D experiences created by VMAKITEC.",
 };
 
-export const dynamic = "force-dynamic";
-
 export default async function PortfolioPage() {
-  const projects = await getPublicProjects();
+  const projects = await getProjectCards();
 
   return (
     <div className="min-h-screen bg-paper text-ink">
@@ -30,7 +28,7 @@ export default async function PortfolioPage() {
         </section>
 
         <SectionTransition position="top" fromColor="#F8F8F3" toColor="#0B0D0C" />
-        <SelectedWorkSection projects={projects} label="ALL PUBLISHED PROJECTS" dark />
+        <SelectedWorkSection projects={projects} label="ALL PUBLISHED PROJECTS" eagerFirst dark />
       </main>
       <SiteFooter />
     </div>

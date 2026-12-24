@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { requireApiRole } from "@/lib/auth-guard";
 import { getPool, query } from "@/lib/db";
@@ -34,5 +35,6 @@ export async function PATCH(request: Request) {
     [user.id, user.role || "unknown", approve ? "testimonial.approved" : "testimonial.hidden", String(id), JSON.stringify({ isApproved: approve })]
   );
 
+  revalidatePath("/");
   return NextResponse.json({ ok: true });
 }

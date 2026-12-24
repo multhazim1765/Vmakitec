@@ -40,7 +40,7 @@ export default function SignInPage() {
       <div className="flex items-center justify-between border-b border-divider pb-5">
         <Link href="/" className="flex items-center gap-2.5">
           <img
-            src="/images/vmakitec-logo.jpg"
+            src="/optimized/logo-112.webp"
             alt="VMAKITEC"
             width={28}
             height={28}

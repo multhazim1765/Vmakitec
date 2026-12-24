@@ -1,15 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { coverImageProps } from "@/lib/cover-images";
 import Link from "next/link";
-import { PORTFOLIO_FILTERS, type PortfolioProject } from "@/lib/site-data";
+import type { getProjectCards } from "@/lib/queries";
+import { PORTFOLIO_FILTERS } from "@/lib/site-data";
 import { ComingSoonProject } from "./ComingSoonProject";
 
 interface SelectedWorkSectionProps {
-  projects: PortfolioProject[];
+  projects: Awaited<ReturnType<typeof getProjectCards>>;
   showFilters?: boolean;
   label?: string;
   dark?: boolean;
+  eagerFirst?: boolean;
 }
 
 export function SelectedWorkSection({
@@ -17,6 +20,7 @@ export function SelectedWorkSection({
   showFilters = true,
   label = "01 / SELECTED WORK",
   dark = true,
+  eagerFirst = false,
 }: SelectedWorkSectionProps) {
   const [activeFilter, setActiveFilter] = useState<string>("All Work");
 
@@ -142,9 +146,9 @@ export function SelectedWorkSection({
                         className="relative block overflow-hidden rounded-[6px] border border-divider-dark bg-graphite"
                       >
                         <img
-                          src={project.coverImage || ""}
+                          {...coverImageProps(project.coverImage || "", "(min-width: 1600px) 820px, (min-width: 768px) 51vw, 90vw")}
                           alt={`${project.title} preview`}
-                          loading={idx === 0 ? "eager" : "lazy"}
+                          loading={idx === 0 && eagerFirst ? "eager" : "lazy"}
                           className="aspect-[16/10] w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
                         />
                         <div className="absolute inset-0 flex items-end justify-end bg-carbon/0 p-4 transition-colors duration-300 group-hover:bg-carbon/35">
@@ -160,9 +164,9 @@ export function SelectedWorkSection({
                         className="relative block overflow-hidden rounded-[6px] border border-divider-dark bg-graphite"
                       >
                         <img
-                          src={project.coverImage || ""}
+                          {...coverImageProps(project.coverImage || "", "(min-width: 1600px) 820px, (min-width: 768px) 51vw, 90vw")}
                           alt={`${project.title} conceptual preview`}
-                          loading={idx === 0 ? "eager" : "lazy"}
+                          loading={idx === 0 && eagerFirst ? "eager" : "lazy"}
                           className="aspect-[16/10] w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
                         />
                         <div className="absolute inset-0 flex items-end justify-end bg-carbon/0 p-4 transition-colors duration-300 group-hover:bg-carbon/35">

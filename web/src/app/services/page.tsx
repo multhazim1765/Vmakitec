@@ -1,3 +1,5 @@
+import "@/components/services-pricing/pricing.css";
+import { cache } from "react";
 import type { Metadata } from "next";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
@@ -12,8 +14,10 @@ import {
 
 export const dynamic = "force-dynamic";
 
+const getContent = cache(getServicePageContent);
+
 export async function generateMetadata(): Promise<Metadata> {
-  const content = await getServicePageContent();
+  const content = await getContent();
   return {
     title: content.seoTitle,
     description: content.seoDescription,
@@ -25,19 +29,23 @@ const VERIFIED_PRICING_CONTACTS = {
   email: "vmakitec@gmail.com",
 };
 
-export default async function ServicesPage() {
-  let dbCatalog = null;
-  let dbUnavailable = false;
-  const pageContent = await getServicePageContent();
-
+async function readPricing() {
   try {
     const items = await loadServicesCatalog({ includeAll: false });
-    if (items.length > 0) {
-      dbCatalog = toLegacyCatalogShape(items);
-    }
+    return {
+      dbCatalog: items.length ? toLegacyCatalogShape(items) : undefined,
+      dbUnavailable: false,
+    };
   } catch {
-    dbUnavailable = true;
+    return { dbCatalog: undefined, dbUnavailable: true };
   }
+}
+
+export default async function ServicesPage() {
+  const [pageContent, { dbCatalog, dbUnavailable }] = await Promise.all([
+    getContent(),
+    readPricing(),
+  ]);
 
   return (
     <div className="min-h-screen bg-paper text-ink">

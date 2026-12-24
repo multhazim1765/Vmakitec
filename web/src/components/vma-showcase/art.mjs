@@ -35,7 +35,7 @@ function laptop(content) {
  <path d="M1 467H799Q789 480 755 481H45Q11 480 1 467Z" fill="${rim}"/>`
 }
 function web(base,multo,images) {
- const red='#ed1927',photo=base+'yas-technician.jpg',profile=base+'multhazim.png'
+ const red='#ed1927',photo=(base==='/vma-showcase/'?'/optimized/yas-technician-640.webp':base+'yas-technician.jpg'),profile=(base==='/vma-showcase/'?'/optimized/multhazim-512.webp':base+'multhazim.png')
  const home=multo ? `
  ${rect(0,0,642,395,0,'#f7faff')}${rect(0,0,642,48,0,white)}
  ${text(22,30,15,navy,'Ahamed Multhazim',750)}${text(290,30,10,navy,'About       Projects       Services',550)}
@@ -48,7 +48,7 @@ function web(base,multo,images) {
  ${rect(358,294,178,46,8,white)}${text(370,313,12,navy,'Ahamed Multhazim',700)}${text(370,329,10,blue,'AI &amp; Data Science')}
  ${rect(0,365,642,30,0,navy)}${text(26,385,11,white,'TECHNOLOGY     /     SOFTWARE     /     DIGITAL SERVICES',600)}
  ` : `
- ${rect(0,0,642,580,0,'#f6f6f6')}${rect(0,0,642,54,0,white)}${pic(base+'yas-logo.jpg',21,3,47,47)}
+ ${rect(0,0,642,580,0,'#f6f6f6')}${rect(0,0,642,54,0,white)}${pic((base==='/vma-showcase/'?'/optimized/yas-logo-128.webp':base+'yas-logo.jpg'),21,3,47,47)}
  ${text(80,33,16,ink,'YAS Kitchen Service',750)}${text(310,32,10,ink,'Services       Gallery       Contact',550)}
  ${rect(512,13,109,28,6,red)}${text(525,31,11,white,'Book a service',700)}
  ${rect(0,54,642,303,0,'#111115')}${pic(photo,399,54,243,303)}
@@ -115,7 +115,7 @@ function camera(){
  ${text(-43,236,17,'#dadeda','Insta360',700)}</g></g>`)
 }
 function telemedicine(){
- return wrap(`<g class="rise">
+ return svg(`<g transform="translate(24 -36) scale(.85)"><g class="rise">
   <ellipse cx="215" cy="740" rx="135" ry="20" fill="#222a1b" opacity=".1"/>
   <ellipse cx="560" cy="740" rx="165" ry="22" fill="#222a1b" opacity=".1"/>
   <ellipse cx="905" cy="740" rx="130" ry="20" fill="#222a1b" opacity=".1"/>
@@ -161,7 +161,7 @@ function telemedicine(){
    <rect x="34" y="324" width="152" height="46" rx="10" fill="#EFF3E9" stroke="#D9DDD5"/>
    <text x="110" y="352" font-size="12" font-weight="600" font-family="Inter,Arial,sans-serif" fill="#28543A" text-anchor="middle">EN / தமிழ்</text>
   </g>
- </g>`)
+ </g></g>`)
 }
 export function artwork(i,base,images){
  if(i===1||i===4)return web(base,i===4,images)

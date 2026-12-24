@@ -156,7 +156,7 @@ export default function ActivateAccountPage() {
     <div className="flex min-h-screen flex-col justify-between bg-paper px-6 py-8 text-ink">
       <div className="flex items-center justify-between border-b border-divider pb-5">
         <Link href="/" className="flex items-center gap-2.5">
-          <img src="/images/vmakitec-logo.jpg" alt="VMAKITEC" width={28} height={28} className="h-7 w-7 rounded-full border border-divider object-cover" />
+          <img src="/optimized/logo-112.webp" alt="VMAKITEC" width={28} height={28} className="h-7 w-7 rounded-full border border-divider object-cover" />
           <span className="text-[15px] font-semibold tracking-[-0.02em]">VMAKITEC</span>
         </Link>
         <Link href="/sign-in" className="font-mono text-[11px] uppercase text-secondary hover:text-ink">

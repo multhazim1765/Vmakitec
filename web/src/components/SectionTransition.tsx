@@ -1,10 +1,6 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
-
-gsap.registerPlugin(ScrollTrigger);
 
 interface SectionTransitionProps {
   /** Which side of the dark band this curve shapes.
@@ -99,26 +95,48 @@ export function SectionTransition({ position, fromColor, toColor }: SectionTrans
       return;
     }
 
-    // Start almost flat, scrub smoothly toward full pinched geometry and reverse naturally
-    applyProgress(0.05);
-
-    const state = { p: 0.05 };
-    const ctx = gsap.context(() => {
-      gsap.to(state, {
-        p: 1,
-        ease: "none",
-        onUpdate: () => applyProgress(state.p),
-        scrollTrigger: {
-          trigger: el,
-          start: "top 95%",
-          end: "bottom 20%",
-          scrub: 0.6,
-          invalidateOnRefresh: true,
-        },
-      });
-    }, el);
-
-    return () => ctx.revert();
+    // Track only nearby curves. Keep the original 95% to 20% scroll range.
+    let frame = 0;
+    let current = 0.05;
+    let target = current;
+    let previous = 0;
+    const animate = (now: number) => {
+      frame = 0;
+      const dt = previous ? now - previous : 16;
+      previous = now;
+      current += (target - current) * (1 - Math.exp(-dt / 105));
+      if (Math.abs(target - current) < 0.001) {
+        current = target;
+        previous = 0;
+      } else {
+        frame = requestAnimationFrame(animate);
+      }
+      applyProgress(current);
+    };
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const progress = (innerHeight * 0.95 - rect.top) / (innerHeight * 0.75 + rect.height);
+      target = 0.05 + 0.95 * Math.max(0, Math.min(1, progress));
+      if (!frame && current !== target) frame = requestAnimationFrame(animate);
+    };
+    const stop = () => {
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      cancelAnimationFrame(frame);
+      frame = previous = 0;
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      stop();
+      if (!entry.isIntersecting) return;
+      update();
+      window.addEventListener("scroll", update, { passive: true });
+      window.addEventListener("resize", update);
+    }, { rootMargin: "160px 0px" });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      stop();
+    };
   }, []);
 
   return (

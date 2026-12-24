@@ -4,7 +4,7 @@ import HeroShowcase from "../vma-showcase/HeroShowcase.mjs";
 
 /**
  * Editorial 2-column Hero (48% left / 52% right on desktop).
- * Right column mounts the supplied 5-slide interactive HeroShowcase
+ * Right column mounts the supplied 6-slide interactive HeroShowcase
  * with real-time Three.js GLB villa construction animation.
  */
 export function HeroSection() {

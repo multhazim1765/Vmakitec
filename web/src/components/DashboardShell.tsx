@@ -173,7 +173,7 @@ export function DashboardShell({
         <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
           <Link href="/" className="flex items-center gap-2">
             <img
-              src="/images/vmakitec-logo.jpg"
+              src="/optimized/logo-112.webp"
               alt="VMAKITEC"
               width={24}
               height={24}
