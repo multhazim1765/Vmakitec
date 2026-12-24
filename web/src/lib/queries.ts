@@ -54,17 +54,18 @@ export async function getPublicServices(): Promise<ServiceItem[]> {
 }
 
 export async function getPublicProjects(): Promise<PortfolioProject[]> {
-  // Always return the rich verified 7-project catalog until CMS schema records are seeded in MySQL
-  if (!isDatabaseConfigured()) return VERIFIED_PROJECTS;
-  try {
-    const rows = await query<{ id: number; slug: string }>(
-      "SELECT id, slug FROM portfolio_projects WHERE status = 'published' ORDER BY sort_order ASC, id ASC"
-    );
-    if (rows.length === 0) return VERIFIED_PROJECTS;
-    return VERIFIED_PROJECTS;
-  } catch {
-    return VERIFIED_PROJECTS;
-  }
+  // The case studies are maintained in site-data until the CMS has full records.
+  return VERIFIED_PROJECTS;
+}
+
+// Only send fields used by the listing across the server/client boundary.
+export async function getProjectCards() {
+  const projects = await getPublicProjects();
+  return projects.map(({ slug, title, summary, category, categories, status,
+    actionType, actionNote, coverImage, liveUrl, techStack, visualCaption, visualType }) => ({
+    slug, title, summary, category, categories, status, actionType, actionNote,
+    coverImage, liveUrl, techStack: techStack.slice(0, 3), visualCaption, visualType,
+  }));
 }
 
 export async function getPublicTestimonials(): Promise<TestimonialItem[]> {

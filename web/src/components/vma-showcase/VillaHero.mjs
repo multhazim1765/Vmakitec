@@ -3,7 +3,7 @@ import {createElement, useEffect, useRef} from 'react';
 
 // Use inside the existing slide. This component is the visual only.
 // Place the live-site link, hotspots and slider controls in the parent.
-export default function VillaHero({ active=true, paused=false, replay=0, onReady, onHotspots }) {
+export default function VillaHero({ poster, active=true, paused=false, replay=0, onReady, onHotspots }) {
   const element=useRef(null), callbacks=useRef({}), controller=useRef(null)
   callbacks.current={ onReady, onHotspots }
   useEffect(()=>{controller.current?.pause(paused)},[paused])
@@ -13,7 +13,7 @@ export default function VillaHero({ active=true, paused=false, replay=0, onReady
   useEffect(()=>{
     const el=element.current
     if (!el || !active) return
-    const still=el.querySelector('img')
+    const still=poster?.current || el.querySelector('img')
     const reduced=window.matchMedia('(prefers-reduced-motion: reduce)')
     let stopped=false, destroy=()=>{}
     const emit = (v)=>callbacks.current.onReady?.(v)
@@ -21,7 +21,7 @@ export default function VillaHero({ active=true, paused=false, replay=0, onReady
     function load(){
       destroy()
       still.style.visibility='visible';emit(false)
-      if (reduced.matches || navigator.connection?.saveData) {fallback();return}
+      if (reduced.matches || navigator.connection?.saveData || /(^|-)2g$/.test(navigator.connection?.effectiveType || '')) {fallback();return}
       let dead=false, renderer, raf=0, model, observer, sizing, mixer, visible=false
       let x=0, target=0, elapsed=0, last=0, playing=true, pausedNow=pausedRef.current
       let frame, clip
@@ -45,7 +45,6 @@ export default function VillaHero({ active=true, paused=false, replay=0, onReady
         dispose(model);renderer?.dispose();renderer?.domElement.remove()
         still.style.visibility='visible';controller.current=null
       }
-      destroy=clean
       async function mount(){
         const [THREE,{GLTFLoader}]=await Promise.all([import('three'),import('three/addons/loaders/GLTFLoader.js')])
         if(dead)return
@@ -64,7 +63,7 @@ export default function VillaHero({ active=true, paused=false, replay=0, onReady
         side.position.set(8,5,-2);scene.add(side)
         renderer=new THREE.WebGLRenderer({alpha:true,antialias:true,powerPreference:'low-power'})
         renderer.setClearColor(0x000000,0)
-        renderer.setPixelRatio(Math.min(1.75,window.devicePixelRatio||1))
+        renderer.setPixelRatio(Math.min(matchMedia('(max-width: 768px)').matches?1.25:1.75,window.devicePixelRatio||1))
         renderer.outputColorSpace=THREE.SRGBColorSpace
         const canvas=renderer.domElement
         canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 10px 9px rgba(40,36,22,.10));'
@@ -127,11 +126,43 @@ export default function VillaHero({ active=true, paused=false, replay=0, onReady
         observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;wake()})
         observer.observe(el)
       }
-      mount().catch(err=>{if(!dead&&!stopped){clean();fallback();console.warn('Villa preview unavailable',err)}})
+      // Defer the engine and model until the poster is decoded and on screen.
+      let idle, started=false, inView=false
+      const begin=async()=>{
+        if(dead || started || !inView || document.hidden)return
+        started=true
+        try {
+          await still.decode().catch(()=>{})
+          if(dead)return
+          if(!inView || document.hidden){started=false;return}
+          gate.disconnect()
+          document.removeEventListener('visibilitychange',schedule)
+          await mount()
+        } catch(err) {
+          if(!dead&&!stopped){clean();fallback();console.warn('Villa preview unavailable',err)}
+        }
+      }
+      const schedule=()=>{
+        if(started || dead || idle!=null || !inView || document.hidden)return
+        const run=()=>{idle=null;void begin()}
+        idle=window.requestIdleCallback ? window.requestIdleCallback(run,{timeout:1200}) : setTimeout(run,120)
+      }
+      const gate=new IntersectionObserver(([entry])=>{inView=entry.isIntersecting;schedule()})
+      gate.observe(el)
+      document.addEventListener('visibilitychange',schedule)
+      destroy=()=>{
+        gate.disconnect()
+        document.removeEventListener('visibilitychange',schedule)
+        if(idle!=null){
+          if(window.cancelIdleCallback)window.cancelIdleCallback(idle)
+          else clearTimeout(idle)
+        }
+        clean()
+      }
     }
     reduced.addEventListener('change',load);load()
     return ()=>{stopped=true;reduced.removeEventListener('change',load);destroy()}
-  },[active])
-  return createElement('div',{ref:element,role:'img','aria-label':'Architectural concept of a two-storey villa with a timber pergola and a pool',style:{width:'100%',aspectRatio:'1.39',position:'relative',background:'transparent',isolation:'isolate',touchAction:'pan-y'}},
-    createElement('img',{alt:'',src:'/vma-showcase/villa.png',width:1400,height:1008,draggable:false,style:{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'contain',filter:'drop-shadow(0 12px 10px rgb(33 41 19 / 10%))'}}))
+  },[active,poster])
+  return createElement('div',{ref:element,role:poster?'presentation':'img','aria-label':poster?undefined:'Architectural concept of a two-storey villa with a timber pergola and a pool',style:{width:'100%',aspectRatio:'1.39',position:'relative',background:'transparent',isolation:'isolate',touchAction:'pan-y'}},
+    poster?null:createElement('img',{alt:'',src:'/optimized/villa-1024.webp',width:1400,height:1008,draggable:false,style:{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'contain',filter:'drop-shadow(0 12px 10px rgb(33 41 19 / 10%))'}}))
 }

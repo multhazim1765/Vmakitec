@@ -139,13 +139,22 @@ export async function loadServicesCatalog(options?: {
   const serviceIds = serviceRows.map((s) => Number(s.id));
   const ph = serviceIds.map(() => "?").join(",");
 
-  const [pkgRows] = await pool.query<RowDataPacket[]>(
-    `SELECT * FROM service_packages
-     WHERE service_id IN (${ph})
-     ${includeAll ? "" : "AND status = 'published'"}
-     ORDER BY sort_order ASC, id ASC`,
-    serviceIds
-  );
+  const [[pkgRows], [addonRows]] = await Promise.all([
+    pool.query<RowDataPacket[]>(
+      `SELECT * FROM service_packages
+       WHERE service_id IN (${ph})
+       ${includeAll ? "" : "AND status = 'published'"}
+       ORDER BY sort_order ASC, id ASC`,
+      serviceIds
+    ),
+    pool.query<RowDataPacket[]>(
+      `SELECT * FROM service_addons
+       WHERE service_id IN (${ph})
+       ${includeAll ? "" : "AND is_enabled = 1"}
+       ORDER BY sort_order ASC, id ASC`,
+      serviceIds
+    ),
+  ]);
 
   const pkgIds = pkgRows.map((p) => Number(p.id));
   let featureRows: RowDataPacket[] = [];
@@ -159,14 +168,6 @@ export async function loadServicesCatalog(options?: {
     );
     featureRows = fRows;
   }
-
-  const [addonRows] = await pool.query<RowDataPacket[]>(
-    `SELECT * FROM service_addons
-     WHERE service_id IN (${ph})
-     ${includeAll ? "" : "AND is_enabled = 1"}
-     ORDER BY sort_order ASC, id ASC`,
-    serviceIds
-  );
 
   const featuresByPkg = new Map<number, DbServiceFeature[]>();
   for (const f of featureRows) {

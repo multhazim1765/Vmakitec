@@ -88,10 +88,10 @@ export function mountShowcase(host, opts={}) {
    a.href=url;a.target=outside?'_blank':'_self';a.rel=outside?'noopener noreferrer':''
    a.setAttribute('aria-label',(outside?'Visit ':'View ')+title+(outside?' in a new tab':''))
   }
-  $('count').textContent='0'+(index+1)+' / 05'
+  $('count').textContent='0'+(index+1)+' / '+String(entries.length).padStart(2,'0')
   name.textContent=title+(outside?' ↗':' →')
   $('desc').textContent=desc
-  if(manual)$('announce').textContent=(index+1)+' of 5, '+title
+  if(manual)$('announce').textContent=(index+1)+' of '+entries.length+', '+title
   villa.hidden=index!==0;art.hidden=!index
   const images=site&&captures[site]?[base+site+'-desktop.png',base+site+'-mobile.png']:null
   art.classList.toggle('vm5-still',paused)

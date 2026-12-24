@@ -15,4 +15,11 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default async function config(phase: string) {
+  // Also covers direct "next build" calls from Vercel.
+  if (phase === "phase-production-build" || phase === "phase-development-server") {
+    const prepareImages = require("./scripts/public-images.cjs");
+    await prepareImages();
+  }
+  return nextConfig;
+}

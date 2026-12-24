@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { coverImageProps } from "@/lib/cover-images";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SectionTransition } from "@/components/SectionTransition";
@@ -52,7 +53,7 @@ export default function RuralTelemedicinePage() {
             <figure className="mt-12">
               <div className="overflow-hidden rounded-[8px] border border-divider-light bg-paper-secondary">
                 <img
-                  src="/projects/rural-telemedicine/cover.jpg"
+                  {...coverImageProps("/projects/rural-telemedicine/cover.jpg", "90vw")}
                   alt="Rural Offline Telemedicine conceptual illustration showing keypad phone SMS booking, clinic token queue, and pharmacy availability confirmation"
                   className="aspect-[16/9] w-full object-cover"
                 />

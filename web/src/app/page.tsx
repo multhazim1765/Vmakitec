@@ -1,3 +1,4 @@
+import "@/components/vma-showcase/showcase.css";
 import Link from "next/link";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
@@ -9,17 +10,17 @@ import { ProcessSection } from "@/components/ProcessSection";
 import { TestimonialsSection } from "@/components/TestimonialsSection";
 import { ContactForm } from "@/components/ContactForm";
 import {
-  getPublicProjects,
+  getProjectCards,
   getPublicServices,
   getPublicTestimonials,
 } from "@/lib/queries";
 import { SITE_CONTACT, TECH_STACK_CATEGORIES } from "@/lib/site-data";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export default async function HomePage() {
   const [projects, services, testimonials] = await Promise.all([
-    getPublicProjects(),
+    getProjectCards(),
     getPublicServices(),
     getPublicTestimonials(),
   ]);
