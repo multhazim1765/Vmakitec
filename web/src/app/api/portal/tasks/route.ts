@@ -140,6 +140,18 @@ export async function POST(request: Request) {
     if (d.assignedTo && !(await validAssignee(db, user, d.projectId, d.assignedTo))) {
       return problem("Select an active team member for this project.");
     }
+    // Prevent accidental duplicate task creation from rapid double/triple clicks (5s window)
+    const recentCutoff = new Date(Date.now() - 5000).toISOString().slice(0, 19).replace("T", " ");
+    const [dups] = await db.execute<RowDataPacket[]>(
+      `SELECT id FROM tasks
+       WHERE project_id = ? AND LOWER(title) = LOWER(?) AND COALESCE(assigned_to, '') = COALESCE(?, '')
+         AND created_at >= ?
+       LIMIT 1`,
+      [d.projectId, d.title, d.assignedTo || null, recentCutoff]
+    );
+    if (dups.length > 0) {
+      return problem("This task was just created. Please wait a moment.", 409);
+    }
     const [ins] = await db.execute(
       `INSERT INTO tasks (project_id, title, description, assigned_to, priority, status, due_date, created_by)
        VALUES (?, ?, ?, ?, ?, 'todo', ?, ?)`,
@@ -147,6 +159,26 @@ export async function POST(request: Request) {
     );
     if (d.assignedTo) await notifyAssignee(db, d.assignedTo, d.title, user);
     return NextResponse.json({ ok: true, id: (ins as {insertId: number}).insertId }, {status: 201});
+  });
+}
+
+export async function DELETE(request: Request) {
+  const { user, response } = await requireApiRole(["owner", "project_manager"]);
+  if (response || !user) return response!;
+  const { searchParams } = new URL(request.url);
+  const id = Number(searchParams.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return problem("Valid task id required.", 400);
+
+  const [rows] = await getPool().execute<RowDataPacket[]>(
+    "SELECT id, project_id FROM tasks WHERE id = ? LIMIT 1",
+    [id]
+  );
+  if (!rows.length) return problem("Task not found.", 404);
+  const projectId = Number(rows[0].project_id);
+
+  return changeTask(user, projectId, async db => {
+    await db.execute("DELETE FROM tasks WHERE id = ?", [id]);
+    return NextResponse.json({ ok: true });
   });
 }
 
